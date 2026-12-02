@@ -219,9 +219,17 @@ public class ProfileService : IProfileService
         var reverse = await _dbContext.ProfileConnectionRequests
             .FirstOrDefaultAsync(r => r.RequesterUserId == target.UserId && r.TargetUserId == requesterUserId);
 
-        if (reverse is { Status: ConnectionStatus.Sent })
+        if (forward is { Status: ConnectionStatus.Accepted } || reverse is { Status: ConnectionStatus.Accepted })
         {
-            // They already sent us a request — sending one back completes a mutual match.
+            // Already connected (in either direction) — nothing to send. Creating a new
+            // forward row here would make the viewer's status read "sent" instead of "connected".
+        }
+        else if (reverse is not null)
+        {
+            // They already asked to connect with us: still waiting (Sent), or we declined them
+            // earlier (Declined) and have now changed our mind. Either way, sending a request
+            // back completes the match on their row instead of opening a second, crossed
+            // request that neither side's status would show properly.
             reverse.Accept();
         }
         else if (forward is null)
@@ -258,7 +266,17 @@ public class ProfileService : IProfileService
             .FirstOrDefaultAsync(r => r.RequesterUserId == requesterUserId && r.TargetUserId == target.UserId && r.Status == ConnectionStatus.Sent);
         if (forward is not null)
         {
-            _dbContext.ProfileConnectionRequests.Remove(forward);
+            if (forward.DeclineCount > 0)
+            {
+                // A resend of a previously declined request: keep the row (and its
+                // DeclineCount) so cancelling can't be used to reset the block counter.
+                forward.Withdraw();
+            }
+            else
+            {
+                _dbContext.ProfileConnectionRequests.Remove(forward);
+            }
+
             await _dbContext.SaveChangesAsync();
         }
 
@@ -348,6 +366,12 @@ public class ProfileService : IProfileService
             return Result.Failure<ConnectionRequestResponse>("You cannot respond to this request.", "FORBIDDEN");
         }
 
+        if (!request.IsPending)
+        {
+            return Result.Failure<ConnectionRequestResponse>(
+                "You have already responded to this request.", "REQUEST_NOT_PENDING");
+        }
+
         request.Accept();
         await _dbContext.SaveChangesAsync();
 
@@ -372,6 +396,12 @@ public class ProfileService : IProfileService
         if (request.TargetUserId != userId)
         {
             return Result.Failure<ConnectionRequestResponse>("You cannot respond to this request.", "FORBIDDEN");
+        }
+
+        if (!request.IsPending)
+        {
+            return Result.Failure<ConnectionRequestResponse>(
+                "You have already responded to this request.", "REQUEST_NOT_PENDING");
         }
 
         request.Decline();
@@ -446,30 +476,33 @@ public class ProfileService : IProfileService
 
         var forward = await _dbContext.ProfileConnectionRequests
             .FirstOrDefaultAsync(r => r.RequesterUserId == viewerUserId && r.TargetUserId == targetUserId);
+        var reverse = await _dbContext.ProfileConnectionRequests
+            .FirstOrDefaultAsync(r => r.RequesterUserId == targetUserId && r.TargetUserId == viewerUserId);
+
+        // Both directions are considered together (older data can hold a row each way):
+        // an accepted row in either direction wins, then a request waiting on the viewer,
+        // then the viewer's own request, then the other side's declined one.
+        if (forward is { Status: ConnectionStatus.Accepted } || reverse is { Status: ConnectionStatus.Accepted })
+        {
+            return "connected";
+        }
+
+        if (reverse is { Status: ConnectionStatus.Sent })
+        {
+            return "pending";
+        }
+
         if (forward is not null)
         {
             return forward.Status switch
             {
-                ConnectionStatus.Accepted => "connected",
                 ConnectionStatus.Declined when forward.IsBlocked => "blocked",
                 ConnectionStatus.Declined => "declined",
                 _ => "sent"
             };
         }
 
-        var reverse = await _dbContext.ProfileConnectionRequests
-            .FirstOrDefaultAsync(r => r.RequesterUserId == targetUserId && r.TargetUserId == viewerUserId);
-        if (reverse is not null)
-        {
-            return reverse.Status switch
-            {
-                ConnectionStatus.Accepted => "connected",
-                ConnectionStatus.Declined => "declined",
-                _ => "pending"
-            };
-        }
-
-        return "none";
+        return reverse is not null ? "declined" : "none";
     }
 
     private async Task<ProfileResponse> ToResponseAsync(Profile profile, Guid? viewerUserId)

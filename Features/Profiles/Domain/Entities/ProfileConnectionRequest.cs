@@ -10,7 +10,8 @@ public class ProfileConnectionRequest
 {
     /// Once a target has declined the same requester this many times, the requester is
     /// blocked from sending that target another request — see ProfileService.SendConnectionRequestAsync.
-    public const int MaxDeclinesBeforeBlocked = 2;
+    /// 3 = the first request plus 2 re-requests after declines.
+    public const int MaxDeclinesBeforeBlocked = 3;
 
     public Guid Id { get; private set; }
     public Guid RequesterUserId { get; private set; }
@@ -21,6 +22,11 @@ public class ProfileConnectionRequest
     public DateTime UpdatedAt { get; private set; }
 
     public bool IsBlocked => DeclineCount >= MaxDeclinesBeforeBlocked;
+
+    /// Only a request that is still waiting on the target can be accepted or declined —
+    /// otherwise a repeat call could flip an accepted connection to declined, or count the
+    /// same decline twice and wrongly block the requester.
+    public bool IsPending => Status == ConnectionStatus.Sent;
 
     private ProfileConnectionRequest()
     {
@@ -59,7 +65,20 @@ public class ProfileConnectionRequest
     /// DeclineCount carries over across resends. Callers must check IsBlocked first.
     public void Resend()
     {
+        var now = DateTime.UtcNow;
         Status = ConnectionStatus.Sent;
+        // CreatedAt is the "sent at" date the request lists show and sort by, so a resend
+        // counts as a new request rather than keeping the original send date.
+        CreatedAt = now;
+        UpdatedAt = now;
+    }
+
+    /// Withdraws a resent request that was declined before, putting it back to Declined.
+    /// The row is kept rather than deleted so DeclineCount survives — deleting it would let a
+    /// requester cancel and resend to wipe the count and get around the block.
+    public void Withdraw()
+    {
+        Status = ConnectionStatus.Declined;
         UpdatedAt = DateTime.UtcNow;
     }
 }

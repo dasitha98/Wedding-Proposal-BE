@@ -23,6 +23,15 @@ public class DiscoverController : ControllerBase
     [AllowAnonymous]
     public async Task<IActionResult> Get([FromQuery] DiscoverFiltersRequest filters)
     {
+        // A caller who sent a bearer token that failed validation (typically expired) must get a
+        // 401 rather than silently falling through to the anonymous view — otherwise the viewer
+        // can't be identified, their own profile leaks into the results, and the client never
+        // learns it should refresh its token.
+        if (Request.Headers.Authorization.Count > 0 && User.Identity?.IsAuthenticated != true)
+        {
+            return Unauthorized(ApiResponse<DiscoverResultResponse>.Fail("Invalid or expired access token.", "UNAUTHORIZED"));
+        }
+
         var result = await _discoverService.GetProfilesAsync(CurrentUserId, filters);
         return result.IsSuccess
             ? Ok(ApiResponse<DiscoverResultResponse>.Ok(result.Value))
