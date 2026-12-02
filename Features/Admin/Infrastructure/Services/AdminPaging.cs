@@ -11,8 +11,9 @@ internal static class AdminPaging
     public static async Task<AdminPagedResponse<TDto>> ToPagedAsync<TEntity, TDto>(
         IQueryable<TEntity> query, int page, int pageSize, Func<TEntity, TDto> map)
     {
-        page = Math.Max(page, 1);
         pageSize = Math.Clamp(pageSize, 1, 100);
+        // Upper bound keeps (page - 1) * pageSize from overflowing into a negative Skip.
+        page = Math.Clamp(page, 1, int.MaxValue / pageSize);
 
         var totalCount = await query.CountAsync();
         var totalPages = totalCount == 0 ? 0 : (int)Math.Ceiling(totalCount / (double)pageSize);

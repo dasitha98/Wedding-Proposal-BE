@@ -139,6 +139,9 @@ public class AdminEngagementService : IAdminEngagementService
             return Result.Failure("Conversation not found.", "CONVERSATION_NOT_FOUND");
         }
 
+        // Explicit rather than relying on the FK cascade: EF only cascades to tracked rows, so
+        // providers without a database-level cascade (the in-memory dev DB) kept the messages.
+        _dbContext.Messages.RemoveRange(await _dbContext.Messages.Where(m => m.ConversationId == id).ToListAsync());
         _dbContext.Conversations.Remove(conversation);
         await _dbContext.SaveChangesAsync();
         return Result.Success();

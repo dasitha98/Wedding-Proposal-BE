@@ -16,7 +16,10 @@ public interface ITokenService
     Guid? ValidateAccessTokenAndGetUserId(string accessToken);
 
     /// Short-lived, single-purpose token authorizing one password reset for the given email.
-    string CreateResetToken(string email, TimeSpan lifetime);
+    /// Bound to the user's current security stamp, which a successful reset rotates — so the
+    /// token stops working after its first use.
+    string CreateResetToken(string email, string securityStamp, TimeSpan lifetime);
 
-    string? ValidateResetTokenAndGetEmail(string resetToken);
+    /// Null when the token is malformed, expired, or not a reset token.
+    (string Email, string SecurityStamp)? ValidateResetToken(string resetToken);
 }

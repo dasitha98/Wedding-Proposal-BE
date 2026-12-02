@@ -11,11 +11,13 @@ namespace Wedding_Proposal_BE.Features.Admin.Infrastructure.Services;
 public class AdminUserService : IAdminUserService
 {
     private readonly UserManager<ApplicationUser> _userManager;
+    private readonly RoleManager<IdentityRole<Guid>> _roleManager;
     private readonly AppDbContext _dbContext;
 
-    public AdminUserService(UserManager<ApplicationUser> userManager, AppDbContext dbContext)
+    public AdminUserService(UserManager<ApplicationUser> userManager, RoleManager<IdentityRole<Guid>> roleManager, AppDbContext dbContext)
     {
         _userManager = userManager;
+        _roleManager = roleManager;
         _dbContext = dbContext;
     }
 
@@ -47,7 +49,20 @@ public class AdminUserService : IAdminUserService
             return Result.Failure<AdminUserDto>("An account with that email already exists.", "EMAIL_IN_USE");
         }
 
-        var user = ApplicationUser.Create(normalizedEmail, request.FirstName.Trim(), request.LastName.Trim());
+        // Checked before creating anything: AddToRolesAsync throws on an unknown role, which
+        // used to surface as a 500 after the account had already been created without roles.
+        var roles = (request.Roles ?? []).Append(RoleNames.User).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (await ValidateRolesAsync(roles) is { } roleError)
+        {
+            return Result.Failure<AdminUserDto>(roleError, "INVALID_ROLE");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.FirstName))
+        {
+            return Result.Failure<AdminUserDto>("First name is required.", "VALIDATION_ERROR");
+        }
+
+        var user = ApplicationUser.Create(normalizedEmail, request.FirstName.Trim(), (request.LastName ?? string.Empty).Trim());
         user.EmailConfirmed = true;
         var createResult = await _userManager.CreateAsync(user, request.Password);
         if (!createResult.Succeeded)
@@ -56,7 +71,6 @@ public class AdminUserService : IAdminUserService
             return Result.Failure<AdminUserDto>(message, "CREATE_FAILED");
         }
 
-        var roles = (request.Roles ?? []).Append(RoleNames.User).Distinct().ToList();
         await _userManager.AddToRolesAsync(user, roles);
 
         return Result.Success(await ToDtoAsync(user));
@@ -81,9 +95,20 @@ public class AdminUserService : IAdminUserService
             return Result.Failure<AdminUserDto>("User not found.", "USER_NOT_FOUND");
         }
 
+        // Validate everything up front so a bad role or blank name can't leave a half-applied update.
+        if (request.Roles is not null && await ValidateRolesAsync(request.Roles) is { } roleError)
+        {
+            return Result.Failure<AdminUserDto>(roleError, "INVALID_ROLE");
+        }
+
+        if (request.FirstName is { } fn && string.IsNullOrWhiteSpace(fn))
+        {
+            return Result.Failure<AdminUserDto>("First name cannot be blank.", "VALIDATION_ERROR");
+        }
+
         if (request.FirstName is not null || request.LastName is not null)
         {
-            user.UpdateName(request.FirstName ?? user.FirstName, request.LastName ?? user.LastName);
+            user.UpdateName(request.FirstName?.Trim() ?? user.FirstName, request.LastName?.Trim() ?? user.LastName);
         }
 
         if (!string.IsNullOrWhiteSpace(request.Email) && !string.Equals(request.Email, user.Email, StringComparison.OrdinalIgnoreCase))
@@ -95,8 +120,14 @@ public class AdminUserService : IAdminUserService
                 return Result.Failure<AdminUserDto>("An account with that email already exists.", "EMAIL_IN_USE");
             }
 
+            // SetEmailAsync resets EmailConfirmed to false. An admin changing the address is
+            // vouching for it (like admin-created accounts), so keep the previous verified state
+            // unless the request sets EmailConfirmed explicitly — otherwise the user was
+            // silently locked out with EMAIL_NOT_VERIFIED.
+            var wasConfirmed = user.EmailConfirmed;
             await _userManager.SetEmailAsync(user, normalizedEmail);
             await _userManager.SetUserNameAsync(user, normalizedEmail);
+            user.EmailConfirmed = wasConfirmed;
         }
 
         if (request.EmailConfirmed.HasValue)
@@ -113,6 +144,8 @@ public class AdminUserService : IAdminUserService
                 user.LockoutEnabled = true;
                 await _userManager.UpdateAsync(user);
                 await _userManager.SetLockoutEndDateAsync(user, DateTimeOffset.MaxValue);
+                // End their existing sessions too, not just future logins.
+                await RevokeRefreshTokensAsync(user.Id);
             }
             else
             {
@@ -140,22 +173,77 @@ public class AdminUserService : IAdminUserService
             return Result.Failure("User not found.", "USER_NOT_FOUND");
         }
 
-        try
+        // Nothing references Users by foreign key (profiles, requests, conversations… all hold
+        // plain ids), so deleting only the user row left their profile live in Discover and
+        // their requests/messages dangling. Stage removal of everything they own; UserManager.
+        // DeleteAsync's SaveChanges then commits it together with the user row, atomically.
+        await StageUserDataRemovalAsync(user);
+
+        var result = await _userManager.DeleteAsync(user);
+        if (!result.Succeeded)
         {
-            var result = await _userManager.DeleteAsync(user);
-            if (!result.Succeeded)
-            {
-                var message = string.Join(" ", result.Errors.Select(e => e.Description));
-                return Result.Failure(message, "DELETE_FAILED");
-            }
-        }
-        catch (DbUpdateException)
-        {
-            return Result.Failure(
-                "Cannot delete this user because related data exists (e.g. a profile). Delete their profile first.", "DELETE_BLOCKED");
+            var message = string.Join(" ", result.Errors.Select(e => e.Description));
+            return Result.Failure(message, "DELETE_FAILED");
         }
 
         return Result.Success();
+    }
+
+    private async Task StageUserDataRemovalAsync(ApplicationUser user)
+    {
+        var userId = user.Id;
+        var profileIds = await _dbContext.Profiles.Where(p => p.UserId == userId).Select(p => p.Id).ToListAsync();
+
+        // Profiles: Include so their photos/siblings (cascade children) are removed too.
+        _dbContext.Profiles.RemoveRange(await _dbContext.Profiles
+            .Include(p => p.Photos).Include(p => p.Siblings)
+            .Where(p => p.UserId == userId).ToListAsync());
+
+        _dbContext.ProfileFavourites.RemoveRange(await _dbContext.ProfileFavourites
+            .Where(f => f.UserId == userId || profileIds.Contains(f.TargetProfileId)).ToListAsync());
+
+        _dbContext.ProfileConnectionRequests.RemoveRange(await _dbContext.ProfileConnectionRequests
+            .Where(r => r.RequesterUserId == userId || r.TargetUserId == userId).ToListAsync());
+
+        var conversationIds = await _dbContext.Conversations
+            .Where(c => c.UserAId == userId || c.UserBId == userId).Select(c => c.Id).ToListAsync();
+        _dbContext.Messages.RemoveRange(await _dbContext.Messages
+            .Where(m => conversationIds.Contains(m.ConversationId)).ToListAsync());
+        _dbContext.Conversations.RemoveRange(await _dbContext.Conversations
+            .Where(c => conversationIds.Contains(c.Id)).ToListAsync());
+
+        _dbContext.RefreshTokens.RemoveRange(await _dbContext.RefreshTokens.Where(t => t.UserId == userId).ToListAsync());
+
+        var email = user.Email?.ToLowerInvariant();
+        if (email is not null)
+        {
+            _dbContext.PasswordResetOtps.RemoveRange(await _dbContext.PasswordResetOtps.Where(o => o.Email == email).ToListAsync());
+            _dbContext.EmailVerificationOtps.RemoveRange(await _dbContext.EmailVerificationOtps.Where(o => o.Email == email).ToListAsync());
+        }
+    }
+
+    private async Task<string?> ValidateRolesAsync(IEnumerable<string> roles)
+    {
+        foreach (var role in roles)
+        {
+            if (!RoleNames.All.Contains(role, StringComparer.OrdinalIgnoreCase) || !await _roleManager.RoleExistsAsync(role))
+            {
+                return $"Unknown role '{role}'. Valid roles: {string.Join(", ", RoleNames.All)}.";
+            }
+        }
+
+        return null;
+    }
+
+    private async Task RevokeRefreshTokensAsync(Guid userId)
+    {
+        var activeTokens = await _dbContext.RefreshTokens.Where(t => t.UserId == userId && t.RevokedAt == null).ToListAsync();
+        foreach (var token in activeTokens)
+        {
+            token.Revoke();
+        }
+
+        await _dbContext.SaveChangesAsync();
     }
 
     private async Task<AdminUserDto> ToDtoAsync(ApplicationUser user)

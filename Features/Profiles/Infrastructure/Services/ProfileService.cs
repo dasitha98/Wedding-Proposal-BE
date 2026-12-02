@@ -1,6 +1,7 @@
 ﻿using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Wedding_Proposal_BE.Features.Profiles.Application;
 using Wedding_Proposal_BE.Features.Profiles.Application.DTOs;
 using Wedding_Proposal_BE.Features.Profiles.Application.Interfaces;
 using Wedding_Proposal_BE.Features.Profiles.Domain.Entities;
@@ -73,7 +74,13 @@ public class ProfileService : IProfileService
             return Result.Failure<ProfileResponse>("Profile already exists for this user.", "PROFILE_EXISTS");
         }
 
-        var profile = Profile.CreateBlank(userId, request.FirstName, request.LastName, request.DateOfBirth);
+        var validationError = ProfileValidator.Validate(request.FirstName, request.LastName, request.DateOfBirth);
+        if (validationError is not null)
+        {
+            return Result.Failure<ProfileResponse>(validationError, "VALIDATION_ERROR");
+        }
+
+        var profile = Profile.CreateBlank(userId, request.FirstName.Trim(), request.LastName.Trim(), request.DateOfBirth);
         _dbContext.Profiles.Add(profile);
         await _dbContext.SaveChangesAsync();
 
@@ -88,18 +95,40 @@ public class ProfileService : IProfileService
             return Result.Failure<ProfileResponse>("Profile not found.", "PROFILE_NOT_FOUND");
         }
 
+        var validationError = ProfileValidator.Validate(
+            request.FirstName, request.LastName, request.DateOfBirth,
+            request.Photos?.Select(p => p.Uri), request.Family?.SiblingCount);
+        if (validationError is not null)
+        {
+            return Result.Failure<ProfileResponse>(validationError, "VALIDATION_ERROR");
+        }
+
         if (request.DateOfBirth is { } dateOfBirth)
         {
             profile.UpdateDateOfBirth(dateOfBirth);
         }
 
         profile.UpdateBasics(
-            request.FirstName ?? profile.FirstName,
-            request.LastName ?? profile.LastName,
+            request.FirstName?.Trim() ?? profile.FirstName,
+            request.LastName?.Trim() ?? profile.LastName,
             request.ManagedBy ?? profile.ManagedBy,
             request.AboutMe ?? profile.AboutMe,
             request.Hobbies ?? profile.Hobbies,
             request.Interests ?? profile.Interests);
+
+        // Self-managed profile: the profile name is the account holder's own name, so keep the
+        // account name in step (the reverse of AccountService.UpdateAccountAsync). Not for a
+        // parent/guardian-managed profile, where the account belongs to someone else.
+        if ((request.FirstName is not null || request.LastName is not null)
+            && profile.ManagedBy is null or ManagedBy.Self)
+        {
+            var owner = await _userManager.FindByIdAsync(userId.ToString());
+            if (owner is not null && (owner.FirstName != profile.FirstName || owner.LastName != profile.LastName))
+            {
+                owner.UpdateName(profile.FirstName, profile.LastName);
+                await _userManager.UpdateAsync(owner);
+            }
+        }
 
         if (request.BasicInfo is { } basicInfo)
         {
@@ -289,6 +318,13 @@ public class ProfileService : IProfileService
         if (target is null)
         {
             return Result.Failure<ProfileResponse>("This profile could not be found.", "PROFILE_NOT_FOUND");
+        }
+
+        // The response always reports isFavourite=false for your own profile, so a saved
+        // self-favourite would be invisible yet still show up in the favourites list.
+        if (target.UserId == userId)
+        {
+            return Result.Failure<ProfileResponse>("You cannot save your own profile.", "INVALID_TARGET");
         }
 
         var existing = await _dbContext.ProfileFavourites

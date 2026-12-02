@@ -76,6 +76,14 @@ public class SessionService : ISessionService
             return Result.Failure<AuthResponse>("Refresh token is invalid or expired.", "INVALID_REFRESH_TOKEN");
         }
 
+        // Without this a suspended account stays signed in indefinitely by refreshing.
+        if (await _userManager.IsLockedOutAsync(user))
+        {
+            existingToken.Revoke();
+            await _dbContext.SaveChangesAsync();
+            return Result.Failure<AuthResponse>("This account has been suspended. Contact support for help.", "ACCOUNT_LOCKED");
+        }
+
         var newRefreshTokenValue = _tokenService.GenerateRefreshTokenValue();
         existingToken.Revoke(newRefreshTokenValue);
 

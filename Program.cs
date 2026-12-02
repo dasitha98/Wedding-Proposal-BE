@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
@@ -69,16 +70,22 @@ builder.Services.AddCors(options =>
         policy.SetIsOriginAllowed(_ => true).AllowAnyHeader().AllowAnyMethod().AllowCredentials());
 });
 
-// Rate limiting: brute-force/spam protection on login and register
+// Rate limiting: brute-force/spam protection on login and register. Partitioned per client
+// IP — a plain AddFixedWindowLimiter is one bucket shared by every caller, which would cap
+// the whole app at a handful of logins/registrations per minute across all users.
+var authPermitLimit = builder.Configuration.GetValue("RateLimiting:AuthPermitLimit", 5);
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.AddFixedWindowLimiter("auth", limiterOptions =>
-    {
-        limiterOptions.PermitLimit = 5;
-        limiterOptions.Window = TimeSpan.FromMinutes(1);
-        limiterOptions.QueueLimit = 0;
-    });
+    options.AddPolicy("auth", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = authPermitLimit,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
 });
 
 // Feature registrations (each feature owns its own DI wiring)
@@ -104,6 +111,25 @@ builder.Services.AddOpenApi();
 
 var app = builder.Build();
 
+// The three core roles (SuperAdmin, Admin, User) must exist before anything below seeds
+// users — DevSeedData assigns the User role, which throws if the role isn't there yet.
+using (var roleScope = app.Services.CreateScope())
+{
+    if (useInMemoryDatabase)
+    {
+        roleScope.ServiceProvider.GetRequiredService<AppDbContext>().Database.EnsureCreated();
+    }
+
+    var roleManager = roleScope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
+    foreach (var roleName in RoleNames.All)
+    {
+        if (!await roleManager.RoleExistsAsync(roleName))
+        {
+            await roleManager.CreateAsync(new IdentityRole<Guid>(roleName) { Id = Guid.NewGuid() });
+        }
+    }
+}
+
 if (useInMemoryDatabase)
 {
     app.Logger.LogWarning(
@@ -112,7 +138,6 @@ if (useInMemoryDatabase)
         "'dotnet ef database update' to switch over.");
 
     using var scope = app.Services.CreateScope();
-    scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.EnsureCreated();
     await DevSeedData.SeedAsync(scope.ServiceProvider);
 }
 else if (builder.Configuration.GetValue<bool>("SeedDatabase"))
@@ -124,20 +149,12 @@ else if (builder.Configuration.GetValue<bool>("SeedDatabase"))
     await DevSeedData.SeedAsync(scope.ServiceProvider);
 }
 
-// Always ensures the three core roles (SuperAdmin, Admin, User) exist, and seeds one admin
-// account from AdminSeed:Email/Password (appsettings.json, override via user-secrets) if it
-// doesn't exist yet — idempotent, safe to run on every startup unlike the opt-in
-// DevSeedData/SeedDatabase paths above.
+// Seeds one admin account from AdminSeed:Email/Password (appsettings.json, override via
+// user-secrets) if it doesn't exist yet — idempotent, safe to run on every startup unlike the
+// opt-in DevSeedData/SeedDatabase paths above. (Roles were ensured right after Build().)
 using (var seedScope = app.Services.CreateScope())
 {
     var roleManager = seedScope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
-    foreach (var roleName in RoleNames.All)
-    {
-        if (!await roleManager.RoleExistsAsync(roleName))
-        {
-            await roleManager.CreateAsync(new IdentityRole<Guid>(roleName) { Id = Guid.NewGuid() });
-        }
-    }
 
     // Backfills the "User" role onto any account created before role assignment existed —
     // a no-op once every user has at least one role.
@@ -179,6 +196,14 @@ using (var seedScope = app.Services.CreateScope())
         await TestSeedData.SeedAsync(seedScope.ServiceProvider, app.Logger);
     }
 }
+
+// Production runs behind a reverse proxy on 127.0.0.1, so without this every request's
+// RemoteIpAddress is the proxy's and the per-IP auth rate limit collapses into one shared
+// bucket. Only loopback proxies are trusted by default, so clients can't spoof the header.
+app.UseForwardedHeaders(new ForwardedHeadersOptions
+{
+    ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
+});
 
 app.UseMiddleware<ExceptionHandlingMiddleware>();
 

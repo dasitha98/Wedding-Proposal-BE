@@ -82,20 +82,28 @@ public class PasswordService : IPasswordService
 
         await _dbContext.SaveChangesAsync();
 
-        var resetToken = _tokenService.CreateResetToken(normalizedEmail, ResetTokenValidFor);
+        var user = await _userManager.FindByEmailAsync(normalizedEmail);
+        if (user is null)
+        {
+            return Result.Failure<VerifyPasswordResetOtpResponse>("No account found with that email address.", "USER_NOT_FOUND");
+        }
+
+        var resetToken = _tokenService.CreateResetToken(normalizedEmail, await _userManager.GetSecurityStampAsync(user), ResetTokenValidFor);
         return Result.Success(new VerifyPasswordResetOtpResponse(resetToken));
     }
 
     public async Task<Result> ResetPasswordAsync(string resetToken, string newPassword)
     {
-        var email = _tokenService.ValidateResetTokenAndGetEmail(resetToken);
-        if (email is null)
+        var claims = _tokenService.ValidateResetToken(resetToken);
+        if (claims is null)
         {
             return Result.Failure("This reset link has expired. Start over.", "INVALID_RESET_TOKEN");
         }
 
-        var user = await _userManager.FindByEmailAsync(email);
-        if (user is null)
+        var user = await _userManager.FindByEmailAsync(claims.Value.Email);
+        // The stamp rotates on every successful password change/reset, so a token that was
+        // already used (or issued before a later password change) no longer matches.
+        if (user is null || await _userManager.GetSecurityStampAsync(user) != claims.Value.SecurityStamp)
         {
             return Result.Failure("This reset link has expired. Start over.", "INVALID_RESET_TOKEN");
         }
@@ -108,6 +116,7 @@ public class PasswordService : IPasswordService
             return Result.Failure(message, "RESET_FAILED");
         }
 
+        await RevokeAllRefreshTokensAsync(user.Id);
         return Result.Success();
     }
 
@@ -127,5 +136,18 @@ public class PasswordService : IPasswordService
         }
 
         return Result.Success();
+    }
+
+    private async Task RevokeAllRefreshTokensAsync(Guid userId)
+    {
+        var activeTokens = await _dbContext.RefreshTokens
+            .Where(t => t.UserId == userId && t.RevokedAt == null)
+            .ToListAsync();
+        foreach (var token in activeTokens)
+        {
+            token.Revoke();
+        }
+
+        await _dbContext.SaveChangesAsync();
     }
 }

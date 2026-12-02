@@ -15,6 +15,8 @@ namespace Wedding_Proposal_BE.Features.Messages.Infrastructure.Services;
 /// enforce the connect-before-chat rule the FE only enforces cosmetically today.
 public class MessageService : IMessageService
 {
+    private const int MaxMessageLength = 2000;
+
     private readonly AppDbContext _dbContext;
 
     public MessageService(AppDbContext dbContext)
@@ -113,6 +115,11 @@ public class MessageService : IMessageService
             return Result.Failure<MessageResponse>("Message text cannot be empty.", "EMPTY_MESSAGE");
         }
 
+        if (text.Trim().Length > MaxMessageLength)
+        {
+            return Result.Failure<MessageResponse>($"Messages can be at most {MaxMessageLength} characters.", "MESSAGE_TOO_LONG");
+        }
+
         var resolved = await ResolveConversationAsync(currentUserId, profileId, createIfMissing: true);
         if (resolved.IsFailure)
         {
@@ -142,14 +149,13 @@ public class MessageService : IMessageService
 
         var existing = await _dbContext.Conversations
             .FirstOrDefaultAsync(c => c.UserAId == userAId && c.UserBId == userBId);
-        if (existing is not null)
-        {
-            return Result.Success<Conversation?>(existing);
-        }
 
+        // Reading an existing thread stays allowed, but sending (createIfMissing) always
+        // re-checks the connection — otherwise a declined/removed connection could keep
+        // messaging forever once a conversation row existed.
         if (!createIfMissing)
         {
-            return Result.Success<Conversation?>(null);
+            return Result.Success<Conversation?>(existing);
         }
 
         var isConnected = await _dbContext.ProfileConnectionRequests.AnyAsync(r =>
@@ -160,6 +166,11 @@ public class MessageService : IMessageService
         if (!isConnected)
         {
             return Result.Failure<Conversation?>("You can only message profiles you're connected with.", "NOT_CONNECTED");
+        }
+
+        if (existing is not null)
+        {
+            return Result.Success<Conversation?>(existing);
         }
 
         var conversation = Conversation.Create(currentUserId, otherUserId);

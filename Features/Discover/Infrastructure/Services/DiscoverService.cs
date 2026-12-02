@@ -12,6 +12,7 @@ namespace Wedding_Proposal_BE.Features.Discover.Infrastructure.Services;
 public class DiscoverService : IDiscoverService
 {
     private const string SriLanka = "Sri Lanka";
+    private const int MaxPageSize = 100;
 
     private readonly AppDbContext _dbContext;
 
@@ -22,9 +23,17 @@ public class DiscoverService : IDiscoverService
 
     public async Task<Result<DiscoverResultResponse>> GetProfilesAsync(Guid? viewerUserId, DiscoverFiltersRequest filters)
     {
+        // Clamp everything that comes straight from the query string: an out-of-range age made
+        // DateOnly.AddYears throw (500), an unbounded pageSize let one request read every
+        // profile, and a huge page overflowed the Skip offset.
+        var minAge = Math.Clamp(filters.MinAge, 0, 150);
+        var maxAge = Math.Clamp(filters.MaxAge, 0, 150);
+        var pageSize = filters.PageSize <= 0 ? 14 : Math.Min(filters.PageSize, MaxPageSize);
+        var page = Math.Clamp(filters.Page, 1, int.MaxValue / pageSize);
+
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
-        var maxDateOfBirth = today.AddYears(-filters.MinAge);
-        var minDateOfBirth = today.AddYears(-(filters.MaxAge + 1)).AddDays(1);
+        var maxDateOfBirth = today.AddYears(-minAge);
+        var minDateOfBirth = today.AddYears(-(maxAge + 1)).AddDays(1);
 
         var query = _dbContext.Profiles
             .Include(p => p.Photos)
@@ -103,8 +112,6 @@ public class DiscoverService : IDiscoverService
             : query.OrderByDescending(p => p.CreatedAt);
 
         var totalCount = await query.CountAsync();
-        var pageSize = filters.PageSize <= 0 ? 14 : filters.PageSize;
-        var page = filters.Page <= 0 ? 1 : filters.Page;
         var totalPages = Math.Max(1, (int)Math.Ceiling(totalCount / (double)pageSize));
 
         var profiles = await query

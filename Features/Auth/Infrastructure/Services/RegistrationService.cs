@@ -45,10 +45,18 @@ public class RegistrationService : IRegistrationService
             // Unverified account from an abandoned signup attempt — treat this as a retry
             // rather than a dead end: refresh the name/password to whatever was just
             // submitted (in case the first attempt had a typo) and re-issue an OTP.
+            var passwordResetToken = await _userManager.GeneratePasswordResetTokenAsync(existing);
+            var resetResult = await _userManager.ResetPasswordAsync(existing, passwordResetToken, request.Password);
+            if (!resetResult.Succeeded)
+            {
+                // Otherwise a rejected password was silently ignored and the account kept the
+                // first attempt's password while the user believed the new one was set.
+                var message = string.Join(" ", resetResult.Errors.Select(e => e.Description));
+                return Result.Failure<RegisterResponse>(message, "REGISTRATION_FAILED");
+            }
+
             existing.UpdateName(request.FirstName, request.LastName);
             await _userManager.UpdateAsync(existing);
-            var passwordResetToken = await _userManager.GeneratePasswordResetTokenAsync(existing);
-            await _userManager.ResetPasswordAsync(existing, passwordResetToken, request.Password);
 
             return await IssueEmailVerificationOtpAsync(normalizedEmail);
         }

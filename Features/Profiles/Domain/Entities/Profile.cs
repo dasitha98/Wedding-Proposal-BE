@@ -76,6 +76,15 @@ public class Profile
         UpdatedAt = DateTime.UtcNow;
     }
 
+    /// Used to keep the profile's display name in step with the account name (see
+    /// AccountService.UpdateAccountAsync) — the two are stored separately.
+    public void UpdateName(string firstName, string lastName)
+    {
+        FirstName = firstName;
+        LastName = lastName;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
     public void UpdateBasics(string firstName, string lastName, ManagedBy? managedBy, string? aboutMe, List<string> hobbies, List<string> interests)
     {
         FirstName = firstName;
