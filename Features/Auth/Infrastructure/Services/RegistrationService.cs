@@ -136,7 +136,7 @@ public class RegistrationService : IRegistrationService
         _dbContext.EmailVerificationOtps.Add(otp);
         await _dbContext.SaveChangesAsync();
 
-        await _otpSender.SendAsync(normalizedEmail, code);
+        await _otpSender.SendAsync(normalizedEmail, code, OtpPurpose.Registration, OtpValidFor);
 
         return Result.Success(new RegisterResponse(normalizedEmail, (int)OtpValidFor.TotalSeconds, (int)OtpResendCooldown.TotalSeconds));
     }

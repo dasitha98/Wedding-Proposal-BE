@@ -58,7 +58,7 @@ public class PasswordService : IPasswordService
         _dbContext.PasswordResetOtps.Add(otp);
         await _dbContext.SaveChangesAsync();
 
-        await _otpSender.SendAsync(normalizedEmail, code);
+        await _otpSender.SendAsync(normalizedEmail, code, OtpPurpose.PasswordReset, OtpValidFor);
 
         return Result.Success(new RequestPasswordResetOtpResponse((int)OtpValidFor.TotalSeconds, (int)OtpResendCooldown.TotalSeconds));
     }

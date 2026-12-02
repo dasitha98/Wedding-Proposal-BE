@@ -30,15 +30,16 @@ public class SendPulseEmailSender : IEmailSender
         _logger = logger;
     }
 
-    public async Task SendAsync(string toEmail, string subject, string body)
+    public async Task SendAsync(string toEmail, string subject, string textBody, string? htmlBody = null)
     {
-        var html = "<html><body><p>" +
-                   WebUtility.HtmlEncode(body).Replace("\r\n", "\n").Replace("\n", "<br/>") +
+        var html = htmlBody ??
+                   "<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body><p>" +
+                   WebUtility.HtmlEncode(textBody).Replace("\r\n", "\n").Replace("\n", "<br/>") +
                    "</p></body></html>";
 
         var payload = new SendEmailRequest(new EmailPayload(
             Html: Convert.ToBase64String(Encoding.UTF8.GetBytes(html)),
-            Text: body,
+            Text: textBody,
             Subject: subject,
             From: new Address(_options.FromName, _options.FromEmail),
             To: [new Address(null, toEmail)]));
