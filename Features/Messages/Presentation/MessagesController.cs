@@ -27,12 +27,12 @@ public class MessagesController : ControllerBase
     }
 
     [HttpGet("conversations/{profileId:guid}")]
-    public async Task<IActionResult> GetConversation(Guid profileId)
+    public async Task<IActionResult> GetConversation(Guid profileId, [FromQuery] ConversationPageRequest page)
     {
-        var result = await _messageService.GetConversationAsync(CurrentUserId, profileId);
+        var result = await _messageService.GetConversationAsync(CurrentUserId, profileId, page.Before, page.Limit);
         return result.IsSuccess
-            ? Ok(ApiResponse<IReadOnlyList<MessageResponse>>.Ok(result.Value))
-            : NotFound(ApiResponse<IReadOnlyList<MessageResponse>>.Fail(result.Error!, result.ErrorCode));
+            ? Ok(ApiResponse<ConversationThreadResponse>.Ok(result.Value))
+            : NotFound(ApiResponse<ConversationThreadResponse>.Fail(result.Error!, result.ErrorCode));
     }
 
     [HttpPost("conversations/{profileId:guid}")]

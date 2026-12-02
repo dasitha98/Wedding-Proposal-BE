@@ -12,6 +12,8 @@ public static class AdminServiceRegistration
         services.AddScoped<IAdminProfileService, AdminProfileService>();
         services.AddScoped<IAdminEngagementService, AdminEngagementService>();
         services.AddScoped<IAdminSecurityService, AdminSecurityService>();
+        services.AddScoped<IAdminReportService, AdminReportService>();
+        services.AddScoped<IAdminAuditLogService, AdminAuditLogService>();
 
         return services;
     }

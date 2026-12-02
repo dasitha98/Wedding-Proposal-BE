@@ -10,6 +10,7 @@ namespace Wedding_Proposal_BE.Features.Admin.Presentation;
 [ApiController]
 [Route("api/admin/users")]
 [Authorize(Roles = RoleNames.AdminAccess)]
+[AdminAudited]
 public class AdminUsersController : ControllerBase
 {
     private readonly IAdminUserService _service;

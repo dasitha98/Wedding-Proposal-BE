@@ -8,6 +8,14 @@
     <UserSecretsId>f7080e9a-871c-499c-953d-cd8e754ef9fe</UserSecretsId>
   </PropertyGroup>
 
+  <!-- The test project lives in a subfolder; keep its sources out of the web project. -->
+  <ItemGroup>
+    <Compile Remove="Tests/**" />
+    <Content Remove="Tests/**" />
+    <None Remove="Tests/**" />
+    <EmbeddedResource Remove="Tests/**" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="AWSSDK.S3" Version="4.0.102.4" />
     <PackageReference Include="Google.Apis.Auth" Version="1.76.0" />

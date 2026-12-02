@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Wedding_Proposal_BE.Features.Discover.Application.DTOs;
 using Wedding_Proposal_BE.Features.Discover.Application.Interfaces;
+using Wedding_Proposal_BE.Features.Safety.Application;
 using Wedding_Proposal_BE.Shared.Common;
 using Wedding_Proposal_BE.Shared.Infrastructure.Data;
 
@@ -35,9 +36,13 @@ public class DiscoverService : IDiscoverService
         var maxDateOfBirth = today.AddYears(-minAge);
         var minDateOfBirth = today.AddYears(-(maxAge + 1)).AddDays(1);
 
+        // Profiles the viewer blocked, or was blocked by, never appear in their results.
+        var blockedPeers = viewerUserId is { } viewer ? await _dbContext.BlockedPeerIdsAsync(viewer) : [];
+
         var query = _dbContext.Profiles
             .Include(p => p.Photos)
             .Where(p => viewerUserId == null || p.UserId != viewerUserId)
+            .Where(p => !blockedPeers.Contains(p.UserId))
             .Where(p => p.DateOfBirth >= minDateOfBirth && p.DateOfBirth <= maxDateOfBirth)
             .AsQueryable();
 

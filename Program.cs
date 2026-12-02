@@ -11,6 +11,7 @@ using Wedding_Proposal_BE.Features.Discover;
 using Wedding_Proposal_BE.Features.Messages;
 using Wedding_Proposal_BE.Features.Notification;
 using Wedding_Proposal_BE.Features.Profiles;
+using Wedding_Proposal_BE.Features.Safety;
 using Wedding_Proposal_BE.Features.Users;
 using Wedding_Proposal_BE.Shared.Infrastructure.Data;
 using Wedding_Proposal_BE.Shared.Infrastructure.Identity;
@@ -35,7 +36,8 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 {
     if (useInMemoryDatabase)
     {
-        options.UseInMemoryDatabase("WeddingProposalDev");
+        // Overridable so each integration-test host gets its own isolated database.
+        options.UseInMemoryDatabase(builder.Configuration["InMemoryDatabaseName"] ?? "WeddingProposalDev");
     }
     else
     {
@@ -98,6 +100,8 @@ builder.Services.AddProfilesFeature();
 builder.Services.AddDiscoverFeature();
 builder.Services.AddMessagesFeature();
 builder.Services.AddAdminFeature();
+builder.Services.AddSafetyFeature();
+builder.Services.AddScoped<IUserDataRemover, UserDataRemover>();
 builder.Services.AddObjectStorage(builder.Configuration);
 
 builder.Services.AddControllers()

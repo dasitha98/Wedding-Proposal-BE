@@ -7,6 +7,7 @@ using Wedding_Proposal_BE.Features.Profiles.Application.Interfaces;
 using Wedding_Proposal_BE.Features.Profiles.Domain.Entities;
 using Wedding_Proposal_BE.Features.Profiles.Domain.Enums;
 using Wedding_Proposal_BE.Features.Profiles.Domain.ValueObjects;
+using Wedding_Proposal_BE.Features.Safety.Application;
 using Wedding_Proposal_BE.Shared.Common;
 using Wedding_Proposal_BE.Shared.Infrastructure.Data;
 using Wedding_Proposal_BE.Shared.Infrastructure.Identity;
@@ -58,7 +59,10 @@ public class ProfileService : IProfileService
     public async Task<Result<ProfileResponse>> GetByIdAsync(Guid profileId, Guid? viewerUserId)
     {
         var profile = await LoadProfileAsync(p => p.Id == profileId);
-        if (profile is null)
+        // Someone who blocked the viewer simply disappears for them (same answer as a missing
+        // profile, so the block itself isn't revealed). The blocker still sees the profile.
+        if (profile is null ||
+            (viewerUserId is { } viewer && viewer != profile.UserId && await _dbContext.HasBlockedAsync(profile.UserId, viewer)))
         {
             return Result.Failure<ProfileResponse>("This profile could not be found.", "PROFILE_NOT_FOUND");
         }
@@ -243,6 +247,11 @@ public class ProfileService : IProfileService
             return Result.Failure<ProfileResponse>("You cannot send a request to yourself.", "INVALID_TARGET");
         }
 
+        if (await _dbContext.GetBlockErrorAsync(requesterUserId, target.UserId) is { } sendBlocked)
+        {
+            return Result.Failure<ProfileResponse>(sendBlocked.Message, sendBlocked.Code);
+        }
+
         var forward = await _dbContext.ProfileConnectionRequests
             .FirstOrDefaultAsync(r => r.RequesterUserId == requesterUserId && r.TargetUserId == target.UserId);
         var reverse = await _dbContext.ProfileConnectionRequests
@@ -327,6 +336,11 @@ public class ProfileService : IProfileService
             return Result.Failure<ProfileResponse>("You cannot save your own profile.", "INVALID_TARGET");
         }
 
+        if (await _dbContext.GetBlockErrorAsync(userId, target.UserId) is { } favouriteBlocked)
+        {
+            return Result.Failure<ProfileResponse>(favouriteBlocked.Message, favouriteBlocked.Code);
+        }
+
         var existing = await _dbContext.ProfileFavourites
             .FirstOrDefaultAsync(f => f.UserId == userId && f.TargetProfileId == profileId);
 
@@ -345,8 +359,9 @@ public class ProfileService : IProfileService
 
     public async Task<Result<IReadOnlyList<ConnectionRequestResponse>>> GetSentRequestsAsync(Guid userId)
     {
+        var blocked = await _dbContext.BlockedPeerIdsAsync(userId);
         var requests = await _dbContext.ProfileConnectionRequests
-            .Where(r => r.RequesterUserId == userId)
+            .Where(r => r.RequesterUserId == userId && !blocked.Contains(r.TargetUserId))
             .OrderByDescending(r => r.CreatedAt)
             .ToListAsync();
 
@@ -358,7 +373,7 @@ public class ProfileService : IProfileService
 
             responses.Add(new ConnectionRequestResponse(
                 request.Id,
-                ToSummary(otherParty),
+                await SummaryAsync(otherParty),
                 MapSentStatus(request),
                 request.CreatedAt));
         }
@@ -368,8 +383,9 @@ public class ProfileService : IProfileService
 
     public async Task<Result<IReadOnlyList<ConnectionRequestResponse>>> GetReceivedRequestsAsync(Guid userId)
     {
+        var blocked = await _dbContext.BlockedPeerIdsAsync(userId);
         var requests = await _dbContext.ProfileConnectionRequests
-            .Where(r => r.TargetUserId == userId)
+            .Where(r => r.TargetUserId == userId && !blocked.Contains(r.RequesterUserId))
             .OrderByDescending(r => r.CreatedAt)
             .ToListAsync();
 
@@ -381,7 +397,7 @@ public class ProfileService : IProfileService
 
             responses.Add(new ConnectionRequestResponse(
                 request.Id,
-                ToSummary(otherParty),
+                await SummaryAsync(otherParty),
                 MapReceivedStatus(request.Status),
                 request.CreatedAt));
         }
@@ -408,6 +424,11 @@ public class ProfileService : IProfileService
                 "You have already responded to this request.", "REQUEST_NOT_PENDING");
         }
 
+        if (await _dbContext.GetBlockErrorAsync(userId, request.RequesterUserId) is { } acceptBlocked)
+        {
+            return Result.Failure<ConnectionRequestResponse>(acceptBlocked.Message, acceptBlocked.Code);
+        }
+
         request.Accept();
         await _dbContext.SaveChangesAsync();
 
@@ -418,7 +439,7 @@ public class ProfileService : IProfileService
         }
 
         return Result.Success(new ConnectionRequestResponse(
-            request.Id, ToSummary(otherParty), MapReceivedStatus(request.Status), request.CreatedAt));
+            request.Id, await SummaryAsync(otherParty), MapReceivedStatus(request.Status), request.CreatedAt));
     }
 
     public async Task<Result<ConnectionRequestResponse>> DeclineRequestAsync(Guid requestId, Guid userId)
@@ -450,11 +471,12 @@ public class ProfileService : IProfileService
         }
 
         return Result.Success(new ConnectionRequestResponse(
-            request.Id, ToSummary(otherParty), MapReceivedStatus(request.Status), request.CreatedAt));
+            request.Id, await SummaryAsync(otherParty), MapReceivedStatus(request.Status), request.CreatedAt));
     }
 
     public async Task<Result<IReadOnlyList<ProfileSummaryResponse>>> GetFavouritesAsync(Guid userId)
     {
+        var blocked = await _dbContext.BlockedPeerIdsAsync(userId);
         var favourites = await _dbContext.ProfileFavourites
             .Where(f => f.UserId == userId)
             .OrderByDescending(f => f.CreatedAt)
@@ -464,9 +486,10 @@ public class ProfileService : IProfileService
         foreach (var favourite in favourites)
         {
             var target = await LoadProfileAsync(p => p.Id == favourite.TargetProfileId);
+            if (target is not null && blocked.Contains(target.UserId)) continue;
             if (target is null) continue;
 
-            responses.Add(ToSummary(target));
+            responses.Add(await SummaryAsync(target));
         }
 
         return Result.Success<IReadOnlyList<ProfileSummaryResponse>>(responses);
@@ -487,15 +510,11 @@ public class ProfileService : IProfileService
         _ => "pending"
     };
 
-    private static ProfileSummaryResponse ToSummary(Profile profile) => new(
-        profile.Id,
-        profile.FirstName,
-        profile.LastName,
-        profile.Photos.OrderBy(p => p.Order).Select(p => p.Uri).FirstOrDefault(),
-        profile.CalculateAge(),
-        profile.Residency.City,
-        FormatLastActiveLabel(profile.UpdatedAt),
-        profile.IsGold);
+    private async Task<ProfileSummaryResponse> SummaryAsync(Profile profile)
+    {
+        var lastActiveAt = await _dbContext.Users.Where(u => u.Id == profile.UserId).Select(u => u.LastActiveAt).FirstOrDefaultAsync();
+        return ProfileSummaryMapper.ToSummary(profile, lastActiveAt);
+    }
 
     private Task<Profile?> LoadProfileAsync(System.Linq.Expressions.Expression<Func<Profile, bool>> predicate) =>
         _dbContext.Profiles
@@ -553,6 +572,7 @@ public class ProfileService : IProfileService
 
         var owner = await _userManager.FindByIdAsync(profile.UserId.ToString());
         var emailVerified = owner?.EmailConfirmed ?? false;
+        var isBlocked = viewerUserId.HasValue && !isOwnProfile && await _dbContext.HasBlockedAsync(viewerUserId.Value, profile.UserId);
 
         return new ProfileResponse(
             profile.Id,
@@ -562,7 +582,7 @@ public class ProfileService : IProfileService
             profile.Photos.OrderBy(p => p.Order).Select(p => new PhotoResponse(p.Uri, p.IsBlurred)).ToList(),
             profile.CalculateAge(),
             profile.Residency.City,
-            FormatLastActiveLabel(profile.UpdatedAt),
+            Presence.Label(owner?.LastActiveAt),
             profile.ManagedBy,
             isFavourite,
             relationshipStatus,
@@ -594,15 +614,8 @@ public class ProfileService : IProfileService
                 profile.Verification.ProfessionVerified,
                 profile.Verification.EducationVerified),
             profile.AboutMe,
-            profile.IsGold);
-    }
-
-    private static string FormatLastActiveLabel(DateTime lastActiveAt)
-    {
-        var elapsed = DateTime.UtcNow - lastActiveAt;
-        if (elapsed <= TimeSpan.FromMinutes(5)) return "Online now";
-        if (elapsed < TimeSpan.FromHours(1)) return $"Active {(int)elapsed.TotalMinutes}m ago";
-        if (elapsed < TimeSpan.FromDays(1)) return $"Active {(int)elapsed.TotalHours}h ago";
-        return $"Active {(int)elapsed.TotalDays}d ago";
+            profile.IsGold,
+            Presence.IsOnline(owner?.LastActiveAt),
+            isBlocked);
     }
 }

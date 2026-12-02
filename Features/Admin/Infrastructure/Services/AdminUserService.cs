@@ -13,12 +13,15 @@ public class AdminUserService : IAdminUserService
     private readonly UserManager<ApplicationUser> _userManager;
     private readonly RoleManager<IdentityRole<Guid>> _roleManager;
     private readonly AppDbContext _dbContext;
+    private readonly IUserDataRemover _userDataRemover;
 
-    public AdminUserService(UserManager<ApplicationUser> userManager, RoleManager<IdentityRole<Guid>> roleManager, AppDbContext dbContext)
+    public AdminUserService(
+        UserManager<ApplicationUser> userManager, RoleManager<IdentityRole<Guid>> roleManager, AppDbContext dbContext, IUserDataRemover userDataRemover)
     {
         _userManager = userManager;
         _roleManager = roleManager;
         _dbContext = dbContext;
+        _userDataRemover = userDataRemover;
     }
 
     public async Task<Result<AdminPagedResponse<AdminUserDto>>> ListAsync(string? search, int page, int pageSize)
@@ -173,53 +176,9 @@ public class AdminUserService : IAdminUserService
             return Result.Failure("User not found.", "USER_NOT_FOUND");
         }
 
-        // Nothing references Users by foreign key (profiles, requests, conversations… all hold
-        // plain ids), so deleting only the user row left their profile live in Discover and
-        // their requests/messages dangling. Stage removal of everything they own; UserManager.
-        // DeleteAsync's SaveChanges then commits it together with the user row, atomically.
-        await StageUserDataRemovalAsync(user);
-
-        var result = await _userManager.DeleteAsync(user);
-        if (!result.Succeeded)
-        {
-            var message = string.Join(" ", result.Errors.Select(e => e.Description));
-            return Result.Failure(message, "DELETE_FAILED");
-        }
-
-        return Result.Success();
-    }
-
-    private async Task StageUserDataRemovalAsync(ApplicationUser user)
-    {
-        var userId = user.Id;
-        var profileIds = await _dbContext.Profiles.Where(p => p.UserId == userId).Select(p => p.Id).ToListAsync();
-
-        // Profiles: Include so their photos/siblings (cascade children) are removed too.
-        _dbContext.Profiles.RemoveRange(await _dbContext.Profiles
-            .Include(p => p.Photos).Include(p => p.Siblings)
-            .Where(p => p.UserId == userId).ToListAsync());
-
-        _dbContext.ProfileFavourites.RemoveRange(await _dbContext.ProfileFavourites
-            .Where(f => f.UserId == userId || profileIds.Contains(f.TargetProfileId)).ToListAsync());
-
-        _dbContext.ProfileConnectionRequests.RemoveRange(await _dbContext.ProfileConnectionRequests
-            .Where(r => r.RequesterUserId == userId || r.TargetUserId == userId).ToListAsync());
-
-        var conversationIds = await _dbContext.Conversations
-            .Where(c => c.UserAId == userId || c.UserBId == userId).Select(c => c.Id).ToListAsync();
-        _dbContext.Messages.RemoveRange(await _dbContext.Messages
-            .Where(m => conversationIds.Contains(m.ConversationId)).ToListAsync());
-        _dbContext.Conversations.RemoveRange(await _dbContext.Conversations
-            .Where(c => conversationIds.Contains(c.Id)).ToListAsync());
-
-        _dbContext.RefreshTokens.RemoveRange(await _dbContext.RefreshTokens.Where(t => t.UserId == userId).ToListAsync());
-
-        var email = user.Email?.ToLowerInvariant();
-        if (email is not null)
-        {
-            _dbContext.PasswordResetOtps.RemoveRange(await _dbContext.PasswordResetOtps.Where(o => o.Email == email).ToListAsync());
-            _dbContext.EmailVerificationOtps.RemoveRange(await _dbContext.EmailVerificationOtps.Where(o => o.Email == email).ToListAsync());
-        }
+        // Shared with self-service account deletion — removes the profile, requests,
+        // conversations, blocks, filed reports, sessions and OTPs together with the user row.
+        return await _userDataRemover.DeleteUserAsync(user);
     }
 
     private async Task<string?> ValidateRolesAsync(IEnumerable<string> roles)

@@ -14,7 +14,8 @@ public record ProfileSummaryResponse(
     int Age,
     string City,
     string LastActiveLabel,
-    bool IsGold);
+    bool IsGold,
+    bool IsOnline);
 
 public record ConnectionRequestResponse(
     Guid RequestId,
@@ -66,4 +67,7 @@ public record ProfileResponse(
     IReadOnlyList<string> Interests,
     VerificationResponse Verification,
     string? AboutMe,
-    bool IsGold);
+    bool IsGold,
+    bool IsOnline,
+    /// True when the viewer has blocked this profile (they can still open it to unblock).
+    bool IsBlocked);

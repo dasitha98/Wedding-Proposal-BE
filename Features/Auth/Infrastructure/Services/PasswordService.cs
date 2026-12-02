@@ -16,18 +16,21 @@ public class PasswordService : IPasswordService
     private static readonly TimeSpan ResetTokenValidFor = TimeSpan.FromMinutes(10);
 
     private readonly UserManager<ApplicationUser> _userManager;
-    private readonly IOtpSender _otpSender;
+    private readonly IServiceScopeFactory _scopeFactory;
+    private readonly ILogger<PasswordService> _logger;
     private readonly AppDbContext _dbContext;
     private readonly ITokenService _tokenService;
 
     public PasswordService(
         UserManager<ApplicationUser> userManager,
-        IOtpSender otpSender,
+        IServiceScopeFactory scopeFactory,
+        ILogger<PasswordService> logger,
         AppDbContext dbContext,
         ITokenService tokenService)
     {
         _userManager = userManager;
-        _otpSender = otpSender;
+        _scopeFactory = scopeFactory;
+        _logger = logger;
         _dbContext = dbContext;
         _tokenService = tokenService;
     }
@@ -35,11 +38,16 @@ public class PasswordService : IPasswordService
     public async Task<Result<RequestPasswordResetOtpResponse>> RequestPasswordResetOtpAsync(string email)
     {
         var normalizedEmail = email.Trim().ToLowerInvariant();
-        var user = await _userManager.FindByEmailAsync(normalizedEmail);
-        if (user is null)
+        if (string.IsNullOrWhiteSpace(normalizedEmail))
         {
-            return Result.Failure<RequestPasswordResetOtpResponse>("No account found with that email address.", "USER_NOT_FOUND");
+            return Result.Failure<RequestPasswordResetOtpResponse>("Enter your email address.", "VALIDATION_ERROR");
         }
+
+        // Account enumeration: the response must not reveal whether this email is registered.
+        // An unknown email goes through exactly the same steps — an OTP row is stored (with a
+        // random code nobody receives), so the cooldown, expiry and wrong-code answers that
+        // follow are identical too. Only the email itself is skipped.
+        var user = await _userManager.FindByEmailAsync(normalizedEmail);
 
         var existing = await _dbContext.PasswordResetOtps.FirstOrDefaultAsync(o => o.Email == normalizedEmail);
         if (existing is not null)
@@ -58,7 +66,12 @@ public class PasswordService : IPasswordService
         _dbContext.PasswordResetOtps.Add(otp);
         await _dbContext.SaveChangesAsync();
 
-        await _otpSender.SendAsync(normalizedEmail, code, OtpPurpose.PasswordReset, OtpValidFor);
+        if (user is not null)
+        {
+            // Sent off the request path so the response time is the same whether or not the
+            // account exists (awaiting the email provider only for real accounts would leak it).
+            SendInBackground(normalizedEmail, code);
+        }
 
         return Result.Success(new RequestPasswordResetOtpResponse((int)OtpValidFor.TotalSeconds, (int)OtpResendCooldown.TotalSeconds));
     }
@@ -85,7 +98,9 @@ public class PasswordService : IPasswordService
         var user = await _userManager.FindByEmailAsync(normalizedEmail);
         if (user is null)
         {
-            return Result.Failure<VerifyPasswordResetOtpResponse>("No account found with that email address.", "USER_NOT_FOUND");
+            // Practically unreachable (nobody receives the code for an unknown email), but if the
+            // account was deleted in between, answer like any other dead code.
+            return Result.Failure<VerifyPasswordResetOtpResponse>("This code has expired. Request a new one.", "OTP_EXPIRED");
         }
 
         var resetToken = _tokenService.CreateResetToken(normalizedEmail, await _userManager.GetSecurityStampAsync(user), ResetTokenValidFor);
@@ -136,6 +151,25 @@ public class PasswordService : IPasswordService
         }
 
         return Result.Success();
+    }
+
+    private void SendInBackground(string email, string code)
+    {
+        // Its own DI scope: the request's scope (and its DbContext/HttpClient) is disposed as
+        // soon as the response is written.
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var scope = _scopeFactory.CreateScope();
+                var otpSender = scope.ServiceProvider.GetRequiredService<IOtpSender>();
+                await otpSender.SendAsync(email, code, OtpPurpose.PasswordReset, OtpValidFor);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to send the password-reset code email");
+            }
+        });
     }
 
     private async Task RevokeAllRefreshTokensAsync(Guid userId)
