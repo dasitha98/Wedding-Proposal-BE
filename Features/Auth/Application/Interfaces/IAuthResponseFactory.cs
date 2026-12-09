@@ -12,4 +12,10 @@ public interface IAuthResponseFactory
     Task<AuthResponse> IssueAsync(ApplicationUser user);
 
     Task<AuthUserResponse> ToUserResponseAsync(ApplicationUser user);
+
+    /// Gives the user a security stamp if it has none (access tokens are bound to it).
+    Task EnsureSecurityStampAsync(ApplicationUser user);
+
+    /// Revokes every active refresh token of the user, signing out all of their devices.
+    Task RevokeAllSessionsAsync(Guid userId);
 }

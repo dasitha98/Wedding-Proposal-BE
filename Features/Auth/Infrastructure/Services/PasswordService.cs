@@ -20,19 +20,25 @@ public class PasswordService : IPasswordService
     private readonly ILogger<PasswordService> _logger;
     private readonly AppDbContext _dbContext;
     private readonly ITokenService _tokenService;
+    private readonly IAuthResponseFactory _authResponseFactory;
+    private readonly OtpIssueLimiter _otpIssueLimiter;
 
     public PasswordService(
         UserManager<ApplicationUser> userManager,
         IServiceScopeFactory scopeFactory,
         ILogger<PasswordService> logger,
         AppDbContext dbContext,
-        ITokenService tokenService)
+        ITokenService tokenService,
+        IAuthResponseFactory authResponseFactory,
+        OtpIssueLimiter otpIssueLimiter)
     {
         _userManager = userManager;
         _scopeFactory = scopeFactory;
         _logger = logger;
         _dbContext = dbContext;
         _tokenService = tokenService;
+        _authResponseFactory = authResponseFactory;
+        _otpIssueLimiter = otpIssueLimiter;
     }
 
     public async Task<Result<RequestPasswordResetOtpResponse>> RequestPasswordResetOtpAsync(string email)
@@ -59,6 +65,13 @@ public class PasswordService : IPasswordService
             }
 
             _dbContext.PasswordResetOtps.Remove(existing);
+        }
+
+        // Counted for unknown emails too, so the answer stays identical either way.
+        if (!_otpIssueLimiter.TryAcquire("password-reset", normalizedEmail))
+        {
+            return Result.Failure<RequestPasswordResetOtpResponse>(
+                "Too many codes were requested for this email today. Try again tomorrow.", "OTP_LIMIT");
         }
 
         var code = OtpCodeGenerator.GenerateCode();
@@ -131,26 +144,52 @@ public class PasswordService : IPasswordService
             return Result.Failure(message, "RESET_FAILED");
         }
 
-        await RevokeAllRefreshTokensAsync(user.Id);
+        // The owner just proved control of the email: lift a temporary lockout caused by
+        // someone guessing the password (but never an admin suspension).
+        if (!AccountLockout.IsSuspended(user))
+        {
+            await _userManager.ResetAccessFailedCountAsync(user);
+            await _userManager.SetLockoutEndDateAsync(user, null);
+        }
+
+        await _authResponseFactory.RevokeAllSessionsAsync(user.Id);
         return Result.Success();
     }
 
-    public async Task<Result> ChangePasswordAsync(Guid userId, string currentPassword, string newPassword)
+    public async Task<Result<AuthResponse>> ChangePasswordAsync(Guid userId, string currentPassword, string newPassword)
     {
         var user = await _userManager.FindByIdAsync(userId.ToString());
         if (user is null)
         {
-            return Result.Failure("Account not found.", "USER_NOT_FOUND");
+            return Result.Failure<AuthResponse>("Account not found.", "USER_NOT_FOUND");
+        }
+
+        // Someone holding a stolen access token could otherwise guess the current password
+        // here without limit, then take the account over for good.
+        if (await _userManager.IsLockedOutAsync(user))
+        {
+            return Result.Failure<AuthResponse>("Too many incorrect attempts. Try again in a few minutes.", "TOO_MANY_ATTEMPTS");
+        }
+
+        if (!await _userManager.CheckPasswordAsync(user, currentPassword))
+        {
+            await _userManager.AccessFailedAsync(user);
+            return Result.Failure<AuthResponse>("Your current password is incorrect.", "CHANGE_PASSWORD_FAILED");
         }
 
         var result = await _userManager.ChangePasswordAsync(user, currentPassword, newPassword);
         if (!result.Succeeded)
         {
             var message = string.Join(" ", result.Errors.Select(e => e.Description));
-            return Result.Failure(message, "CHANGE_PASSWORD_FAILED");
+            return Result.Failure<AuthResponse>(message, "CHANGE_PASSWORD_FAILED");
         }
 
-        return Result.Success();
+        await _userManager.ResetAccessFailedCountAsync(user);
+
+        // ChangePasswordAsync rotated the security stamp, so every access token issued before
+        // now is already rejected; end the refresh sessions too and hand the caller a new one.
+        await _authResponseFactory.RevokeAllSessionsAsync(user.Id);
+        return Result.Success(await _authResponseFactory.IssueAsync(user));
     }
 
     private void SendInBackground(string email, string code)
@@ -170,18 +209,5 @@ public class PasswordService : IPasswordService
                 _logger.LogError(ex, "Failed to send the password-reset code email");
             }
         });
-    }
-
-    private async Task RevokeAllRefreshTokensAsync(Guid userId)
-    {
-        var activeTokens = await _dbContext.RefreshTokens
-            .Where(t => t.UserId == userId && t.RevokedAt == null)
-            .ToListAsync();
-        foreach (var token in activeTokens)
-        {
-            token.Revoke();
-        }
-
-        await _dbContext.SaveChangesAsync();
     }
 }

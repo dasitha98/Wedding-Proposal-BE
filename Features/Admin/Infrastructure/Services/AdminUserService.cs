@@ -43,7 +43,7 @@ public class AdminUserService : IAdminUserService
         return Result.Success(new AdminPagedResponse<AdminUserDto>(dtos, paged.TotalCount, paged.TotalPages, paged.Page, paged.PageSize));
     }
 
-    public async Task<Result<AdminUserDto>> CreateAsync(AdminCreateUserRequest request)
+    public async Task<Result<AdminUserDto>> CreateAsync(Guid actorId, AdminCreateUserRequest request)
     {
         var normalizedEmail = request.Email.Trim().ToLowerInvariant();
         var existing = await _userManager.FindByEmailAsync(normalizedEmail);
@@ -58,6 +58,11 @@ public class AdminUserService : IAdminUserService
         if (await ValidateRolesAsync(roles) is { } roleError)
         {
             return Result.Failure<AdminUserDto>(roleError, "INVALID_ROLE");
+        }
+
+        if (roles.Any(IsPrivileged) && !await IsSuperAdminAsync(actorId))
+        {
+            return Forbidden<AdminUserDto>("Only a super admin can create admin accounts.");
         }
 
         if (string.IsNullOrWhiteSpace(request.FirstName))
@@ -90,7 +95,7 @@ public class AdminUserService : IAdminUserService
         return Result.Success(await ToDtoAsync(user));
     }
 
-    public async Task<Result<AdminUserDto>> UpdateAsync(Guid id, AdminUpdateUserRequest request)
+    public async Task<Result<AdminUserDto>> UpdateAsync(Guid actorId, Guid id, AdminUpdateUserRequest request)
     {
         var user = await _userManager.FindByIdAsync(id.ToString());
         if (user is null)
@@ -102,6 +107,25 @@ public class AdminUserService : IAdminUserService
         if (request.Roles is not null && await ValidateRolesAsync(request.Roles) is { } roleError)
         {
             return Result.Failure<AdminUserDto>(roleError, "INVALID_ROLE");
+        }
+
+        var targetRoles = await _userManager.GetRolesAsync(user);
+        var rolesChange = request.Roles is not null && !targetRoles.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(request.Roles);
+        if (await CheckHierarchyAsync(actorId, user, targetRoles) is { } denied)
+        {
+            return Forbidden<AdminUserDto>(denied);
+        }
+
+        if (user.Id == actorId && (request.IsLockedOut == true || rolesChange))
+        {
+            // Stops an admin from locking themselves out or giving up the last admin seat by accident.
+            return Forbidden<AdminUserDto>("You can't suspend yourself or change your own roles.");
+        }
+
+        if (rolesChange && !await IsSuperAdminAsync(actorId)
+            && !targetRoles.Where(IsPrivileged).ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(request.Roles!.Where(IsPrivileged)))
+        {
+            return Forbidden<AdminUserDto>("Only a super admin can grant or remove admin roles.");
         }
 
         if (request.FirstName is { } fn && string.IsNullOrWhiteSpace(fn))
@@ -147,28 +171,34 @@ public class AdminUserService : IAdminUserService
                 user.LockoutEnabled = true;
                 await _userManager.UpdateAsync(user);
                 await _userManager.SetLockoutEndDateAsync(user, DateTimeOffset.MaxValue);
-                // End their existing sessions too, not just future logins.
+                // End their existing sessions too, not just future logins: revoke the refresh
+                // tokens, and rotate the stamp so outstanding access tokens are rejected now.
                 await RevokeRefreshTokensAsync(user.Id);
+                await _userManager.UpdateSecurityStampAsync(user);
             }
             else
             {
                 await _userManager.SetLockoutEndDateAsync(user, null);
+                await _userManager.ResetAccessFailedCountAsync(user);
             }
         }
 
-        if (request.Roles is not null)
+        if (request.Roles is not null && rolesChange)
         {
-            var currentRoles = await _userManager.GetRolesAsync(user);
-            var rolesToRemove = currentRoles.Except(request.Roles, StringComparer.OrdinalIgnoreCase).ToList();
-            var rolesToAdd = request.Roles.Except(currentRoles, StringComparer.OrdinalIgnoreCase).ToList();
+            var rolesToRemove = targetRoles.Except(request.Roles, StringComparer.OrdinalIgnoreCase).ToList();
+            var rolesToAdd = request.Roles.Except(targetRoles, StringComparer.OrdinalIgnoreCase).ToList();
             if (rolesToRemove.Count > 0) await _userManager.RemoveFromRolesAsync(user, rolesToRemove);
             if (rolesToAdd.Count > 0) await _userManager.AddToRolesAsync(user, rolesToAdd);
+
+            // Roles are baked into access tokens: without this a demoted admin kept admin access
+            // until their token expired. Their next refresh picks up the new roles.
+            await _userManager.UpdateSecurityStampAsync(user);
         }
 
         return Result.Success(await ToDtoAsync(user));
     }
 
-    public async Task<Result> DeleteAsync(Guid id)
+    public async Task<Result> DeleteAsync(Guid actorId, Guid id)
     {
         var user = await _userManager.FindByIdAsync(id.ToString());
         if (user is null)
@@ -176,10 +206,44 @@ public class AdminUserService : IAdminUserService
             return Result.Failure("User not found.", "USER_NOT_FOUND");
         }
 
+        if (user.Id == actorId)
+        {
+            return Result.Failure("You can't delete your own account from the admin panel.", "FORBIDDEN");
+        }
+
+        if (await CheckHierarchyAsync(actorId, user, await _userManager.GetRolesAsync(user)) is { } denied)
+        {
+            return Result.Failure(denied, "FORBIDDEN");
+        }
+
         // Shared with self-service account deletion — removes the profile, requests,
         // conversations, blocks, filed reports, sessions and OTPs together with the user row.
         return await _userDataRemover.DeleteUserAsync(user);
     }
+
+    /// Role hierarchy: a plain Admin moderates regular users only. Accounts holding Admin or
+    /// SuperAdmin can be edited, suspended or deleted only by a SuperAdmin (or, for harmless
+    /// edits, by themselves) — otherwise any admin could take over or lock out every other one.
+    private async Task<string?> CheckHierarchyAsync(Guid actorId, ApplicationUser target, IEnumerable<string> targetRoles)
+    {
+        if (target.Id == actorId || !targetRoles.Any(IsPrivileged) || await IsSuperAdminAsync(actorId))
+        {
+            return null;
+        }
+
+        return "Only a super admin can change other admin accounts.";
+    }
+
+    private async Task<bool> IsSuperAdminAsync(Guid userId)
+    {
+        var actor = await _userManager.FindByIdAsync(userId.ToString());
+        return actor is not null && await _userManager.IsInRoleAsync(actor, RoleNames.SuperAdmin);
+    }
+
+    private static bool IsPrivileged(string role) =>
+        role.Equals(RoleNames.Admin, StringComparison.OrdinalIgnoreCase) || role.Equals(RoleNames.SuperAdmin, StringComparison.OrdinalIgnoreCase);
+
+    private static Result<T> Forbidden<T>(string message) => Result.Failure<T>(message, "FORBIDDEN");
 
     private async Task<string?> ValidateRolesAsync(IEnumerable<string> roles)
     {

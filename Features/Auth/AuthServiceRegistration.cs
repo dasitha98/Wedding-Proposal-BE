@@ -17,6 +17,14 @@ public static class AuthServiceRegistration
         var jwtOptions = configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>()
             ?? throw new InvalidOperationException("Jwt configuration section is missing.");
 
+        // HS256 needs at least a 256-bit key; fail at startup with a clear message rather than
+        // on the first sign-in (or, worse, run with a short, brute-forceable key).
+        if (Encoding.UTF8.GetByteCount(jwtOptions.SigningKey) < 32)
+        {
+            throw new InvalidOperationException(
+                "Jwt:SigningKey must be set to a random secret of at least 32 bytes (user-secrets locally, Jwt__SigningKey in production).");
+        }
+
         services.Configure<GoogleAuthOptions>(configuration.GetSection(GoogleAuthOptions.SectionName));
 
         services
@@ -35,11 +43,21 @@ public static class AuthServiceRegistration
                     ValidAudience = jwtOptions.Audience,
                     ValidateIssuerSigningKey = true,
                     IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.SigningKey)),
+                    // Only the algorithm we sign with — never "none" or anything negotiable.
+                    ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
                     ValidateLifetime = true,
+                    RequireExpirationTime = true,
                     ClockSkew = TimeSpan.Zero
                 };
+
+                // A signed JWT stays valid until it expires on its own, so without this a
+                // password change, suspension, role removal or account deletion only took
+                // effect up to AccessTokenMinutes later. Each token carries the user's security
+                // stamp (rotated by all of those), checked here with one primary-key lookup.
+                options.Events = new JwtBearerEvents { OnTokenValidated = AccessTokenRevocationCheck.ValidateAsync };
             });
 
+        services.AddSingleton<OtpIssueLimiter>();
         services.AddScoped<TokenClaimsFactory>();
         services.AddScoped<ITokenService, TokenService>();
 

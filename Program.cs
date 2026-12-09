@@ -49,13 +49,18 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 builder.Services
     .AddIdentityCore<ApplicationUser>(options =>
     {
-        options.Password.RequiredLength = 6;
+        // Length over composition rules (NIST 800-63B). Lockout counts wrong passwords at
+        // sign-in, change-password and email change (see SessionService/PasswordService).
+        options.Password.RequiredLength = Wedding_Proposal_BE.Features.Auth.Application.DTOs.PasswordLimits.MinLength;
         options.Password.RequireDigit = false;
         options.Password.RequireUppercase = false;
         options.Password.RequireLowercase = false;
         options.Password.RequireNonAlphanumeric = false;
         options.Password.RequiredUniqueChars = 0;
         options.User.RequireUniqueEmail = true;
+        options.Lockout.AllowedForNewUsers = true;
+        options.Lockout.MaxFailedAccessAttempts = AccountLockout.MaxFailedAttempts;
+        options.Lockout.DefaultLockoutTimeSpan = AccountLockout.FailedAttemptLockout;
     })
     .AddRoles<IdentityRole<Guid>>()
     .AddEntityFrameworkStores<AppDbContext>()
@@ -63,13 +68,28 @@ builder.Services
 
 builder.Services.AddAuthorization();
 
-// The Expo web dev server runs on its own origin (e.g. http://localhost:8081), so browser
-// requests to this API need CORS. Wide open in Development only — never in production.
-const string DevCorsPolicy = "DevCors";
+// Browser clients (Expo web, the admin app) live on other origins, so the API needs CORS.
+// Auth is a bearer token in the Authorization header, never a cookie, so credentialed CORS is
+// never needed — it is not enabled, which keeps a future cookie from silently becoming
+// readable cross-site. Development allows any origin; elsewhere only Cors:AllowedOrigins (or
+// any origin, without credentials, until that list is configured).
+const string CorsPolicy = "ApiCors";
+var corsAllowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
 builder.Services.AddCors(options =>
 {
-    options.AddPolicy(DevCorsPolicy, policy =>
-        policy.SetIsOriginAllowed(_ => true).AllowAnyHeader().AllowAnyMethod().AllowCredentials());
+    options.AddPolicy(CorsPolicy, policy =>
+    {
+        if (builder.Environment.IsDevelopment() || corsAllowedOrigins.Length == 0)
+        {
+            policy.AllowAnyOrigin();
+        }
+        else
+        {
+            policy.WithOrigins(corsAllowedOrigins);
+        }
+
+        policy.AllowAnyHeader().AllowAnyMethod();
+    });
 });
 
 // Rate limiting: brute-force/spam protection on login and register. Partitioned per client
@@ -185,12 +205,23 @@ using (var seedScope = app.Services.CreateScope())
         {
             adminUser = ApplicationUser.Create(adminEmail, "Admin", "User");
             adminUser.EmailConfirmed = true;
-            await userManager.CreateAsync(adminUser, adminPassword);
+            var created = await userManager.CreateAsync(adminUser, adminPassword);
+            if (!created.Succeeded)
+            {
+                app.Logger.LogError("Could not seed the admin account: {Errors}",
+                    string.Join(" ", created.Errors.Select(e => e.Description)));
+                adminUser = null;
+            }
         }
 
-        if (!await userManager.IsInRoleAsync(adminUser, RoleNames.Admin))
+        // The seeded account is the root of the role hierarchy: only a SuperAdmin can create
+        // or change other admin accounts (see AdminUserService), so it needs both roles.
+        foreach (var role in adminUser is null ? [] : new[] { RoleNames.Admin, RoleNames.SuperAdmin })
         {
-            await userManager.AddToRoleAsync(adminUser, RoleNames.Admin);
+            if (!await userManager.IsInRoleAsync(adminUser!, role))
+            {
+                await userManager.AddToRoleAsync(adminUser!, role);
+            }
         }
     }
 
@@ -211,12 +242,17 @@ app.UseForwardedHeaders(new ForwardedHeadersOptions
 
 app.UseMiddleware<ExceptionHandlingMiddleware>();
 
-app.MapOpenApi();
+// The OpenAPI document maps every endpoint and DTO — useful while developing, needless
+// reconnaissance for anyone else.
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi();
+}
 
 app.UseHttpsRedirection();
 app.UseStaticFiles();
 
-app.UseCors(DevCorsPolicy);
+app.UseCors(CorsPolicy);
 
 app.UseRateLimiter();
 

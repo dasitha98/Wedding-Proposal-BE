@@ -14,5 +14,6 @@ public interface IPasswordService
 
     Task<Result> ResetPasswordAsync(string resetToken, string newPassword);
 
-    Task<Result> ChangePasswordAsync(Guid userId, string currentPassword, string newPassword);
+    /// Ends every existing session and returns a fresh one for the caller.
+    Task<Result<AuthResponse>> ChangePasswordAsync(Guid userId, string currentPassword, string newPassword);
 }

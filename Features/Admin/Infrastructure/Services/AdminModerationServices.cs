@@ -85,7 +85,7 @@ public class AdminReportService : IAdminReportService
             }
 
             // Same path as suspending from the Users page: locks the account and revokes its sessions.
-            var suspend = await _adminUserService.UpdateAsync(report.ReportedUserId, new AdminUpdateUserRequest { IsLockedOut = true });
+            var suspend = await _adminUserService.UpdateAsync(reviewerUserId, report.ReportedUserId, new AdminUpdateUserRequest { IsLockedOut = true });
             if (suspend.IsFailure && suspend.ErrorCode != "USER_NOT_FOUND")
             {
                 return Result.Failure<AdminReportDto>(suspend.Error!, suspend.ErrorCode);

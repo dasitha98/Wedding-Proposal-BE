@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Wedding_Proposal_BE.Features.Admin.Application.DTOs;
@@ -30,10 +31,10 @@ public class AdminUsersController : ControllerBase
     [HttpPost]
     public async Task<IActionResult> Create([FromBody] AdminCreateUserRequest request)
     {
-        var result = await _service.CreateAsync(request);
+        var result = await _service.CreateAsync(ActorId, request);
         return result.IsSuccess
             ? Ok(ApiResponse<AdminUserDto>.Ok(result.Value))
-            : BadRequest(ApiResponse<AdminUserDto>.Fail(result.Error!, result.ErrorCode));
+            : Failure(result.ErrorCode, ApiResponse<AdminUserDto>.Fail(result.Error!, result.ErrorCode));
     }
 
     [HttpGet("{id:guid}")]
@@ -48,18 +49,24 @@ public class AdminUsersController : ControllerBase
     [HttpPut("{id:guid}")]
     public async Task<IActionResult> Update(Guid id, [FromBody] AdminUpdateUserRequest request)
     {
-        var result = await _service.UpdateAsync(id, request);
+        var result = await _service.UpdateAsync(ActorId, id, request);
         return result.IsSuccess
             ? Ok(ApiResponse<AdminUserDto>.Ok(result.Value))
-            : BadRequest(ApiResponse<AdminUserDto>.Fail(result.Error!, result.ErrorCode));
+            : Failure(result.ErrorCode, ApiResponse<AdminUserDto>.Fail(result.Error!, result.ErrorCode));
     }
 
     [HttpDelete("{id:guid}")]
     public async Task<IActionResult> Delete(Guid id)
     {
-        var result = await _service.DeleteAsync(id);
+        var result = await _service.DeleteAsync(ActorId, id);
         return result.IsSuccess
             ? Ok(ApiResponse.Ok())
-            : BadRequest(ApiResponse.Fail(result.Error!, result.ErrorCode));
+            : Failure(result.ErrorCode, ApiResponse.Fail(result.Error!, result.ErrorCode));
     }
+
+    private Guid ActorId => Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    /// FORBIDDEN (role-hierarchy violations) is a 403; every other failure stays a 400.
+    private IActionResult Failure(string? errorCode, object body) =>
+        errorCode == "FORBIDDEN" ? StatusCode(StatusCodes.Status403Forbidden, body) : BadRequest(body);
 }

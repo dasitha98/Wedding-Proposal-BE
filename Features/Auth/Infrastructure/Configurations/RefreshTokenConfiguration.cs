@@ -21,6 +21,7 @@ public class RefreshTokenConfiguration : IEntityTypeConfiguration<RefreshToken>
 
         builder.Property(rt => rt.ExpiresAt).IsRequired();
         builder.Property(rt => rt.CreatedAt).IsRequired();
+        builder.Property(rt => rt.SessionStartedAt).IsRequired();
         builder.Property(rt => rt.ReplacedByToken).HasMaxLength(512);
     }
 }

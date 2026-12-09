@@ -18,17 +18,20 @@ public class RegistrationService : IRegistrationService
     private readonly IOtpSender _otpSender;
     private readonly AppDbContext _dbContext;
     private readonly IAuthResponseFactory _authResponseFactory;
+    private readonly OtpIssueLimiter _otpIssueLimiter;
 
     public RegistrationService(
         UserManager<ApplicationUser> userManager,
         IOtpSender otpSender,
         AppDbContext dbContext,
-        IAuthResponseFactory authResponseFactory)
+        IAuthResponseFactory authResponseFactory,
+        OtpIssueLimiter otpIssueLimiter)
     {
         _userManager = userManager;
         _otpSender = otpSender;
         _dbContext = dbContext;
         _authResponseFactory = authResponseFactory;
+        _otpIssueLimiter = otpIssueLimiter;
     }
 
     public async Task<Result<RegisterResponse>> RegisterAsync(RegisterRequest request)
@@ -37,7 +40,11 @@ public class RegistrationService : IRegistrationService
         var existing = await _userManager.FindByEmailAsync(normalizedEmail);
         if (existing is not null)
         {
-            if (existing.EmailConfirmed)
+            // Only a never-used signup may be overwritten below. An unverified account that has
+            // already been used — e.g. its owner changed their email and hasn't confirmed the new
+            // one yet, or it came from Google with an unverified address — belongs to someone,
+            // and letting anyone "re-register" it would reset that person's password.
+            if (existing.EmailConfirmed || existing.LastActiveAt is not null || existing.GoogleSubject is not null)
             {
                 return Result.Failure<RegisterResponse>("A user with this email already exists.", "EMAIL_IN_USE");
             }
@@ -105,6 +112,11 @@ public class RegistrationService : IRegistrationService
 
         await _dbContext.SaveChangesAsync();
 
+        if (AccountLockout.IsSuspended(user))
+        {
+            return Result.Failure<AuthResponse>("This account has been suspended. Contact support for help.", "ACCOUNT_LOCKED");
+        }
+
         return Result.Success(await _authResponseFactory.IssueAsync(user));
     }
 
@@ -137,6 +149,12 @@ public class RegistrationService : IRegistrationService
             }
 
             _dbContext.EmailVerificationOtps.Remove(existing);
+        }
+
+        if (!_otpIssueLimiter.TryAcquire("registration", normalizedEmail))
+        {
+            return Result.Failure<RegisterResponse>(
+                "Too many codes were requested for this email today. Try again tomorrow.", "OTP_LIMIT");
         }
 
         var code = OtpCodeGenerator.GenerateCode();

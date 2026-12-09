@@ -75,6 +75,11 @@ public class GoogleSignInService : IGoogleSignInService
         var user = await _dbContext.Users.FirstOrDefaultAsync(u => u.GoogleSubject == identity.Subject);
         if (user is not null)
         {
+            if (AccountLockout.IsSuspended(user))
+            {
+                return Suspended();
+            }
+
             user.UpdateGoogleProfile(identity.Name, identity.PictureUrl);
             await _dbContext.SaveChangesAsync();
             return Result.Success(await _authResponseFactory.IssueAsync(user));
@@ -92,11 +97,27 @@ public class GoogleSignInService : IGoogleSignInService
                     "An account with this email already exists. Sign in with your password instead.", "EMAIL_IN_USE");
             }
 
-            existingByEmail.LinkGoogleAccount(identity.Subject, identity.Name, identity.PictureUrl);
+            if (AccountLockout.IsSuspended(existingByEmail))
+            {
+                return Suspended();
+            }
+
             if (!existingByEmail.EmailConfirmed)
             {
+                // Pre-account-takeover: anyone can register an address they don't own and leave
+                // it unverified. Google has now proven who really owns it, so the password set by
+                // that unverified signup must not keep working on the owner's account. (The
+                // owner can set their own via "Forgot password".)
+                if (await _userManager.HasPasswordAsync(existingByEmail))
+                {
+                    await _userManager.RemovePasswordAsync(existingByEmail);
+                }
+
+                await _authResponseFactory.RevokeAllSessionsAsync(existingByEmail.Id);
                 existingByEmail.EmailConfirmed = true;
             }
+
+            existingByEmail.LinkGoogleAccount(identity.Subject, identity.Name, identity.PictureUrl);
             await _userManager.UpdateAsync(existingByEmail);
             return Result.Success(await _authResponseFactory.IssueAsync(existingByEmail));
         }
@@ -116,6 +137,9 @@ public class GoogleSignInService : IGoogleSignInService
 
         return Result.Success(await _authResponseFactory.IssueAsync(newUser));
     }
+
+    private static Result<AuthResponse> Suspended() =>
+        Result.Failure<AuthResponse>("This account has been suspended. Contact support for help.", "ACCOUNT_LOCKED");
 
     private bool IsAllowedRedirectUri(string redirectUri)
     {

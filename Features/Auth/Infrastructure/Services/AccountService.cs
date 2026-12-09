@@ -39,6 +39,30 @@ public class AccountService : IAccountService
                 return Result.Failure<AuthUserResponse>("An account with that email already exists.", "EMAIL_IN_USE");
             }
 
+            // Moving the account to a new address (where password resets will then go) is a
+            // takeover path if all it needs is an access token, so re-confirm the password.
+            if (!await _userManager.HasPasswordAsync(user))
+            {
+                return Result.Failure<AuthUserResponse>(
+                    "Set a password first (use \"Forgot password\" on the sign-in screen), then change your email.", "PASSWORD_REQUIRED");
+            }
+
+            if (string.IsNullOrEmpty(request.CurrentPassword))
+            {
+                return Result.Failure<AuthUserResponse>("Enter your current password to change your email.", "PASSWORD_REQUIRED");
+            }
+
+            if (await _userManager.IsLockedOutAsync(user))
+            {
+                return Result.Failure<AuthUserResponse>("Too many incorrect attempts. Try again in a few minutes.", "TOO_MANY_ATTEMPTS");
+            }
+
+            if (!await _userManager.CheckPasswordAsync(user, request.CurrentPassword))
+            {
+                await _userManager.AccessFailedAsync(user);
+                return Result.Failure<AuthUserResponse>("That password is incorrect.", "INVALID_PASSWORD");
+            }
+
             await _userManager.SetEmailAsync(user, normalizedEmail);
             await _userManager.SetUserNameAsync(user, normalizedEmail);
         }
