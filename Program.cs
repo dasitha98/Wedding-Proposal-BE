@@ -139,9 +139,26 @@ var app = builder.Build();
 // users — DevSeedData assigns the User role, which throws if the role isn't there yet.
 using (var roleScope = app.Services.CreateScope())
 {
+    var startupDb = roleScope.ServiceProvider.GetRequiredService<AppDbContext>();
     if (useInMemoryDatabase)
     {
-        roleScope.ServiceProvider.GetRequiredService<AppDbContext>().Database.EnsureCreated();
+        startupDb.Database.EnsureCreated();
+    }
+    else
+    {
+        // Brings the Postgres schema up to date before anything queries it. The deploy only
+        // publishes and restarts, so without this, new code ran against the old schema and
+        // every query touching a new column failed with a 500. Migrations run in one
+        // transaction each and are recorded in __EFMigrationsHistory, so this is a no-op when
+        // nothing is pending. If one fails, startup fails loudly instead of serving 500s.
+        var pending = (await startupDb.Database.GetPendingMigrationsAsync()).ToList();
+        if (pending.Count > 0)
+        {
+            app.Logger.LogWarning("Applying {Count} pending database migration(s): {Migrations}",
+                pending.Count, string.Join(", ", pending));
+            await startupDb.Database.MigrateAsync();
+            app.Logger.LogWarning("Database migrations applied.");
+        }
     }
 
     var roleManager = roleScope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();

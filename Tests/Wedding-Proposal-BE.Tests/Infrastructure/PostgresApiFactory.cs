@@ -68,13 +68,9 @@ public class PostgresApiFactory : ApiFactory, IAsyncLifetime
             await cmd.ExecuteNonQueryAsync();
         }
 
+        // Left empty on purpose: the app applies every migration itself at startup, as it does
+        // in production, so these tests also cover that path on real Postgres.
         ConnectionString = new NpgsqlConnectionStringBuilder(admin) { Database = _databaseName }.ConnectionString;
-
-        // The app only applies migrations to the in-memory DB, and it seeds roles at startup
-        // (which needs the tables), so migrate before the host is ever built.
-        var options = new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(ConnectionString).Options;
-        await using var db = new AppDbContext(options);
-        await db.Database.MigrateAsync();
     }
 
     async Task IAsyncLifetime.DisposeAsync()
