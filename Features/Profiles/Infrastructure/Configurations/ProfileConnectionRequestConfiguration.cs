@@ -13,5 +13,9 @@ public class ProfileConnectionRequestConfiguration : IEntityTypeConfiguration<Pr
         builder.HasKey(r => r.Id);
 
         builder.HasIndex(r => new { r.RequesterUserId, r.TargetUserId }).IsUnique();
+
+        // See ProfileConnectionRequest.Version. A plain column rather than Postgres xmin so the
+        // in-memory provider (dev runs and tests) enforces it the same way.
+        builder.Property(r => r.Version).IsConcurrencyToken();
     }
 }
