@@ -7,6 +7,7 @@ using Wedding_Proposal_BE.Features.Messages.Domain.Entities;
 using Wedding_Proposal_BE.Features.Notification.InAppNotification.Domain.Entities;
 using Wedding_Proposal_BE.Features.Profiles.Domain.Entities;
 using Wedding_Proposal_BE.Features.Safety.Domain.Entities;
+using Wedding_Proposal_BE.Features.Subscriptions.Domain.Entities;
 using Wedding_Proposal_BE.Shared.Infrastructure.Identity;
 
 namespace Wedding_Proposal_BE.Shared.Infrastructure.Data;
@@ -30,6 +31,8 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
     public DbSet<Report> Reports => Set<Report>();
     public DbSet<AdminAuditLog> AdminAuditLogs => Set<AdminAuditLog>();
     public DbSet<UserNotification> UserNotifications => Set<UserNotification>();
+    public DbSet<Subscription> Subscriptions => Set<Subscription>();
+    public DbSet<Payment> Payments => Set<Payment>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {

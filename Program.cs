@@ -12,6 +12,7 @@ using Wedding_Proposal_BE.Features.Messages;
 using Wedding_Proposal_BE.Features.Notification;
 using Wedding_Proposal_BE.Features.Profiles;
 using Wedding_Proposal_BE.Features.Safety;
+using Wedding_Proposal_BE.Features.Subscriptions;
 using Wedding_Proposal_BE.Features.Users;
 using Wedding_Proposal_BE.Shared.Infrastructure.Data;
 using Wedding_Proposal_BE.Shared.Infrastructure.Identity;
@@ -121,6 +122,7 @@ builder.Services.AddDiscoverFeature();
 builder.Services.AddMessagesFeature();
 builder.Services.AddAdminFeature();
 builder.Services.AddSafetyFeature();
+builder.Services.AddSubscriptionsFeature(builder.Configuration);
 builder.Services.AddScoped<IUserDataRemover, UserDataRemover>();
 builder.Services.AddObjectStorage(builder.Configuration);
 

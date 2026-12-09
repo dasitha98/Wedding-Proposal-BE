@@ -106,6 +106,11 @@ public class FakeObjectStorage : IObjectStorageService
 {
     public Task<string> UploadAsync(Stream content, string key, string contentType, CancellationToken cancellationToken = default) =>
         Task.FromResult($"https://cdn.example.test/{key}");
+
+    public Task UploadPrivateAsync(Stream content, string key, string contentType, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+
+    public string GetTemporaryUrl(string key, TimeSpan lifetime) => $"https://private.example.test/{key}?signed=1";
 }
 
 public record SentSms(string PhoneNumber, string Message);

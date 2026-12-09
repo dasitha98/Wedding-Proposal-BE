@@ -5,7 +5,11 @@ public enum NotificationType
     RequestReceived,
     RequestAccepted,
     RequestDeclined,
-    ProfileViewed
+    ProfileViewed,
+    /// A payment was confirmed and Gold is active (RelatedProfileId is null).
+    PaymentApproved,
+    /// An admin rejected a payment, e.g. an unreadable bank slip (RelatedProfileId is null).
+    PaymentRejected
 }
 
 /// One entry in a member's in-app notification feed. Title/Body are stored as rendered

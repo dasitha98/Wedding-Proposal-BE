@@ -31,4 +31,31 @@ public class DigitalOceanSpacesStorageService : IObjectStorageService
 
         return $"{_options.CdnBaseUrl.TrimEnd('/')}/{key}";
     }
+
+    public async Task UploadPrivateAsync(Stream content, string key, string contentType, CancellationToken cancellationToken = default)
+    {
+        var request = new PutObjectRequest
+        {
+            BucketName = _options.BucketName,
+            Key = key,
+            InputStream = content,
+            ContentType = contentType,
+            CannedACL = S3CannedACL.Private,
+            AutoCloseStream = false,
+        };
+
+        await _s3Client.PutObjectAsync(request, cancellationToken);
+    }
+
+    // Signed against the origin endpoint: the CDN only serves public objects.
+    public string GetTemporaryUrl(string key, TimeSpan lifetime) =>
+        _s3Client.GetPreSignedURL(new GetPreSignedUrlRequest
+        {
+            BucketName = _options.BucketName,
+            Key = key,
+            Verb = HttpVerb.GET,
+            Expires = DateTime.UtcNow.Add(lifetime),
+            // The SDK signs https links by default; follow the configured endpoint instead.
+            Protocol = _options.ServiceUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? Protocol.HTTP : Protocol.HTTPS,
+        });
 }

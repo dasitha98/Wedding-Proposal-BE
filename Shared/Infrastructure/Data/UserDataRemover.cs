@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Wedding_Proposal_BE.Features.Subscriptions.Domain.Enums;
 using Wedding_Proposal_BE.Shared.Common;
 using Wedding_Proposal_BE.Shared.Infrastructure.Identity;
 
@@ -75,6 +76,16 @@ public class UserDataRemover : IUserDataRemover
         _dbContext.UserNotifications.RemoveRange(await _dbContext.UserNotifications.Where(n => n.UserId == userId).ToListAsync());
 
         _dbContext.RefreshTokens.RemoveRange(await _dbContext.RefreshTokens.Where(t => t.UserId == userId).ToListAsync());
+
+        // Their membership periods go with them. Payments are kept as the financial record
+        // (they hold no personal details beyond the user id), but a checkout still waiting
+        // is cancelled so it can never be confirmed for a deleted account.
+        _dbContext.Subscriptions.RemoveRange(await _dbContext.Subscriptions.Where(s => s.UserId == userId).ToListAsync());
+        foreach (var pending in await _dbContext.Payments
+                     .Where(p => p.UserId == userId && p.Status == PaymentStatus.Pending).ToListAsync())
+        {
+            pending.Cancel();
+        }
 
         var email = user.Email?.ToLowerInvariant();
         if (email is not null)
