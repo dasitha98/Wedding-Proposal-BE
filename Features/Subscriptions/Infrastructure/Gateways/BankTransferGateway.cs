@@ -38,9 +38,8 @@ public class BankTransferGateway : IPaymentGateway
     {
         var amount = payment.Amount.ToString("#,0.##", CultureInfo.InvariantCulture);
         var instructions =
-            $"Transfer {payment.Currency} {amount} to the account below and write {payment.OrderReference} " +
-            "as the reference. Then upload a photo or PDF of your bank slip. Gold is activated as soon as " +
-            "our team has checked it.";
+            $"Transfer {payment.Currency} {amount} to the account below, then upload a photo or PDF of " +
+            "your bank slip. Gold is activated as soon as our team has checked it.";
 
         return Task.FromResult(new CheckoutSession(RedirectUrl: null, instructions, GatewayReference: null, Account()));
     }

@@ -23,6 +23,11 @@ public class PaymentNotifier
             "Gold membership activated",
             $"Your payment {payment.OrderReference} was confirmed. Enjoy Gold until {subscription.EndsAt.ToString("d MMM yyyy", CultureInfo.InvariantCulture)}.");
 
+    public Task PromotionAsync(Payment payment, Subscription subscription) =>
+        SendAsync(payment, NotificationType.PaymentApproved,
+            "Free Gold activated",
+            $"Our launch gift to you: enjoy Gold free until {subscription.EndsAt.ToString("d MMM yyyy", CultureInfo.InvariantCulture)}.");
+
     public Task RejectedAsync(Payment payment) =>
         SendAsync(payment, NotificationType.PaymentRejected,
             "Payment could not be confirmed",

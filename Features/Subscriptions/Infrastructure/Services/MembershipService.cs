@@ -89,6 +89,29 @@ public class MembershipService : IMembershipService
         return Result.Success(subscription);
     }
 
+    public async Task<Subscription> GrantPromotionAsync(Guid userId, DateTime endsAt, string currency)
+    {
+        // An ordinary payment record, so history, admin lists and the expiry job treat it like
+        // any other: amount 0, already paid, its period ending on the promotion's end date.
+        var now = DateTime.UtcNow;
+        var months = SubscriptionRules.MonthsBetween(now, endsAt);
+        var payment = Payment.Create(userId, SubscriptionRules.PromotionPlanCode, months, 0m, currency,
+            PaymentMethod.BankTransfer, SubscriptionRules.PromotionGateway);
+        const string note = "Free Gold promotion";
+        var subscription = Subscription.FromPaymentUntil(userId, SubscriptionRules.PromotionPlanCode, months, now, endsAt, payment.Id, note);
+        payment.MarkPaid(subscription.Id, reference: null, confirmedByUserId: null, note);
+
+        _dbContext.Payments.Add(payment);
+        _dbContext.Subscriptions.Add(subscription);
+        await _dbContext.SaveChangesAsync();
+
+        await SyncGoldAsync([userId], now);
+        _logger.LogInformation("Promotion {OrderReference} gave user {UserId} free Gold until {EndsAt:u}",
+            payment.OrderReference, userId, subscription.EndsAt);
+        await _notifier.PromotionAsync(payment, subscription);
+        return subscription;
+    }
+
     public async Task<Result<Subscription>> CancelAsync(Guid subscriptionId, Guid adminUserId, string? note)
     {
         var subscription = await _dbContext.Subscriptions.FirstOrDefaultAsync(s => s.Id == subscriptionId);

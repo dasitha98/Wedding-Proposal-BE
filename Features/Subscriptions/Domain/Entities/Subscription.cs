@@ -41,6 +41,20 @@ public class Subscription
     public static Subscription Grant(Guid userId, int months, DateTime startsAt, Guid adminUserId, string? note) =>
         Create(userId, "admin-grant", months, startsAt, SubscriptionSource.AdminGrant, paymentId: null, adminUserId, note);
 
+    /// A period bought by a payment that ends on a fixed date (the free promotion) instead of
+    /// after a number of months. Months records the length rounded up, for display.
+    public static Subscription FromPaymentUntil(Guid userId, string planCode, int months, DateTime startsAt, DateTime endsAt, Guid paymentId, string? note)
+    {
+        if (endsAt <= startsAt)
+        {
+            throw new ArgumentOutOfRangeException(nameof(endsAt), "A subscription must end after it starts.");
+        }
+
+        var subscription = Create(userId, planCode, months, startsAt, SubscriptionSource.Payment, paymentId, changedByUserId: null, note);
+        subscription.EndsAt = endsAt;
+        return subscription;
+    }
+
     private static Subscription Create(
         Guid userId, string planCode, int months, DateTime startsAt, SubscriptionSource source,
         Guid? paymentId, Guid? changedByUserId, string? note)

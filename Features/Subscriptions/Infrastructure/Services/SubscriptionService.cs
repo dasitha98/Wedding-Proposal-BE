@@ -6,6 +6,8 @@ using Wedding_Proposal_BE.Features.Subscriptions.Application.Interfaces;
 using Wedding_Proposal_BE.Features.Subscriptions.Domain.Entities;
 using Wedding_Proposal_BE.Features.Subscriptions.Domain.Enums;
 using Wedding_Proposal_BE.Features.Subscriptions.Domain.ValueObjects;
+using Wedding_Proposal_BE.Features.Subscriptions.Infrastructure.Options;
+using Microsoft.Extensions.Options;
 using Wedding_Proposal_BE.Shared.Common;
 using Wedding_Proposal_BE.Shared.Infrastructure.Data;
 using Wedding_Proposal_BE.Shared.Infrastructure.Storage;
@@ -19,19 +21,25 @@ public class SubscriptionService : ISubscriptionService
     private readonly IReadOnlyList<IPaymentGateway> _gateways;
     private readonly IObjectStorageService _storage;
     private readonly PaymentSlipLinks _slipLinks;
+    private readonly IMembershipService _membership;
+    private readonly PromotionOptions _promotion;
 
     public SubscriptionService(
         AppDbContext dbContext,
         ISubscriptionPlanCatalog plans,
         IEnumerable<IPaymentGateway> gateways,
         IObjectStorageService storage,
-        PaymentSlipLinks slipLinks)
+        PaymentSlipLinks slipLinks,
+        IMembershipService membership,
+        IOptions<SubscriptionOptions> options)
     {
         _dbContext = dbContext;
         _plans = plans;
         _gateways = gateways.ToList();
         _storage = storage;
         _slipLinks = slipLinks;
+        _membership = membership;
+        _promotion = options.Value.Promotion;
     }
 
     public async Task<IReadOnlyList<SubscriptionPlanResponse>> GetPlansAsync(Guid? userId, PricingRegion? region)
@@ -197,6 +205,75 @@ public class SubscriptionService : ISubscriptionService
 
         return Result.Success(ToResponse(payment));
     }
+
+    public async Task<PromotionResponse> GetPromotionAsync(Guid? userId)
+    {
+        var now = DateTime.UtcNow;
+        var endsAt = _promotion.OpenUntil(now);
+        if (endsAt is null)
+        {
+            return new PromotionResponse(false, null, false, false);
+        }
+
+        if (userId is not { } id)
+        {
+            return new PromotionResponse(true, endsAt, false, true);
+        }
+
+        var claimed = await HasClaimedPromotionAsync(id);
+        var coveredBeyond = await PaidUntilAsync(id, now) >= endsAt;
+        return new PromotionResponse(true, endsAt, claimed, !claimed && !coveredBeyond);
+    }
+
+    public async Task<Result<MySubscriptionResponse>> ClaimPromotionAsync(Guid userId)
+    {
+        var now = DateTime.UtcNow;
+        if (_promotion.OpenUntil(now) is not { } endsAt)
+        {
+            return Result.Failure<MySubscriptionResponse>("This offer has ended.", "PROMOTION_ENDED");
+        }
+
+        if (await HasClaimedPromotionAsync(userId))
+        {
+            return Result.Failure<MySubscriptionResponse>("You've already claimed your free Gold.", "PROMOTION_ALREADY_CLAIMED");
+        }
+
+        if (await PaidUntilAsync(userId, now) >= endsAt)
+        {
+            return Result.Failure<MySubscriptionResponse>(
+                "Your Gold membership already lasts beyond the end of this offer.", "PROMOTION_NOT_NEEDED");
+        }
+
+        // A checkout left open would keep showing as "waiting". One whose slip is with our team
+        // is left for them to decide; one with no slip yet is no longer needed, so it is closed.
+        var pending = await PendingPaymentAsync(userId);
+        if (pending is { IsAwaitingReview: true })
+        {
+            return Result.Failure<MySubscriptionResponse>(
+                "Your bank slip is being checked. Please claim the offer once it has been decided.", "PAYMENT_PENDING");
+        }
+
+        if (pending is not null)
+        {
+            pending.Cancel();
+            await _dbContext.SaveChangesAsync();
+        }
+
+        var currency = _plans.GetPlans(await RegionOfAsync(userId)).FirstOrDefault()?.Currency ?? "USD";
+        await _membership.GrantPromotionAsync(userId, endsAt, currency);
+        return Result.Success(await GetMineAsync(userId));
+    }
+
+    private Task<bool> HasClaimedPromotionAsync(Guid userId) =>
+        _dbContext.Payments.AnyAsync(p =>
+            p.UserId == userId && p.PlanCode == SubscriptionRules.PromotionPlanCode && p.Status == PaymentStatus.Paid);
+
+    private async Task<DateTime?> PaidUntilAsync(Guid userId, DateTime now) =>
+        SubscriptionRules.PaidUntil(
+            await _dbContext.Subscriptions
+                .Where(s => s.UserId == userId && s.Status == SubscriptionStatus.Active && s.EndsAt > now)
+                .ToListAsync(),
+            now);
 
     /// The same plan and method again resumes that checkout (e.g. the member reopened the
     /// payment screen). Anything else must wait until the pending one is cancelled, so money

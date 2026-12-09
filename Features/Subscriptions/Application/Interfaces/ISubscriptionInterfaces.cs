@@ -59,6 +59,10 @@ public interface IMembershipService
 
     Task<Result<Subscription>> GrantAsync(Guid userId, int months, Guid adminUserId, string? note);
 
+    /// Records the free promotion as an ordinary paid payment (amount 0) with a Gold period
+    /// from now until endsAt, then re-syncs Gold. Callers check the member may claim it.
+    Task<Subscription> GrantPromotionAsync(Guid userId, DateTime endsAt, string currency);
+
     Task<Result<Subscription>> CancelAsync(Guid subscriptionId, Guid adminUserId, string? note);
 
     /// Expires periods that have run out and re-syncs Gold for the members affected
@@ -79,6 +83,12 @@ public interface ISubscriptionService
 
     /// Adds (or replaces) the bank slip on the member's own pending bank-transfer payment.
     Task<Result<PaymentResponse>> UploadSlipAsync(Guid userId, Guid paymentId, SlipUpload slip);
+
+    /// The free-Gold promotion: whether it's open, and whether this member (if signed in) can claim it.
+    Task<PromotionResponse> GetPromotionAsync(Guid? userId);
+
+    /// Claims the free-Gold promotion for the member and returns their updated membership.
+    Task<Result<MySubscriptionResponse>> ClaimPromotionAsync(Guid userId);
 }
 
 public interface IAdminSubscriptionService

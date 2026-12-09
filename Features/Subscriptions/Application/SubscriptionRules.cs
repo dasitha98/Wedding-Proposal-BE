@@ -8,12 +8,25 @@ public static class SubscriptionRules
 {
     public const string SriLanka = "Sri Lanka";
 
+    /// Plan code and gateway name saved on the free promotional payment and its period.
+    public const string PromotionPlanCode = "gold-promo";
+    public const string PromotionGateway = "promotion";
+
     /// Members living in Sri Lanka get local (LKR) prices; everyone else, and members without
     /// a country yet, get international prices.
     public static PricingRegion RegionFor(string? country) =>
         string.Equals(country?.Trim(), SriLanka, StringComparison.OrdinalIgnoreCase)
             ? PricingRegion.SriLanka
             : PricingRegion.International;
+
+    /// Whole months from start to end, rounded up (at least one), for the Months column of a
+    /// period whose end date is fixed rather than counted in months.
+    public static int MonthsBetween(DateTime start, DateTime end)
+    {
+        var months = (end.Year - start.Year) * 12 + end.Month - start.Month;
+        if (start.AddMonths(months) < end) months++;
+        return Math.Max(1, months);
+    }
 
     public static bool IsPaidAt(IEnumerable<Subscription> subscriptions, DateTime moment) =>
         subscriptions.Any(s => s.IsCurrentAt(moment));

@@ -85,6 +85,16 @@ public record CheckoutResponse(
     string? Instructions,
     BankAccountResponse? BankAccount);
 
+/// The free-Gold promotion as the app shows it.
+/// IsActive: the offer is open. EndsAt: when every promotional period ends.
+/// IsClaimed: this member already took it. CanClaim: the button should be offered to them
+/// (false for guests' claim state, after claiming, or when their Gold already lasts longer).
+public record PromotionResponse(
+    bool IsActive,
+    DateTime? EndsAt,
+    bool IsClaimed,
+    bool CanClaim);
+
 public class PlansRequest
 {
     /// Overrides the region taken from the member's profile (and sets it for guests).

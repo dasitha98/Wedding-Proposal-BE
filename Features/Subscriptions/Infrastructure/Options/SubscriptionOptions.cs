@@ -29,6 +29,22 @@ public class SubscriptionOptions
     /// Online card payments. Off until a provider (e.g. PayHere) is connected; while off,
     /// the app shows card as "coming soon".
     public CardPaymentOptions Card { get; set; } = new();
+
+    /// Free Gold for every member until a fixed date, claimed with one tap in the app.
+    /// "Promotion": { "Enabled": true, "EndsAt": "2027-04-01T00:00:00Z" }
+    public PromotionOptions Promotion { get; set; } = new();
+}
+
+public class PromotionOptions
+{
+    public bool Enabled { get; set; }
+
+    /// When every promotional Gold period ends (UTC). The offer can be claimed until then.
+    public DateTimeOffset? EndsAt { get; set; }
+
+    /// The end date while the offer is open at the given moment, otherwise null.
+    public DateTime? OpenUntil(DateTime now) =>
+        Enabled && EndsAt is { } endsAt && endsAt.UtcDateTime > now ? endsAt.UtcDateTime : null;
 }
 
 public class BankTransferOptions

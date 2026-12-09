@@ -37,6 +37,23 @@ public class SubscriptionsController : ControllerBase
     public IActionResult GetPaymentMethods() =>
         Ok(ApiResponse<IReadOnlyList<PaymentMethodResponse>>.Ok(_subscriptions.GetPaymentMethods()));
 
+    /// The free-Gold promotion: open or not, its end date, and (when signed in) whether the
+    /// member can still claim it. Open to guests.
+    [HttpGet("promotion")]
+    [AllowAnonymous]
+    public async Task<IActionResult> GetPromotion() =>
+        Ok(ApiResponse<PromotionResponse>.Ok(await _subscriptions.GetPromotionAsync(CurrentUserIdOrNull)));
+
+    /// Claims the free-Gold promotion: Gold starts now and runs until the promotion's end date.
+    [HttpPost("promotion/claim")]
+    public async Task<IActionResult> ClaimPromotion()
+    {
+        var result = await _subscriptions.ClaimPromotionAsync(CurrentUserId);
+        return result.IsSuccess
+            ? Ok(ApiResponse<MySubscriptionResponse>.Ok(result.Value))
+            : StatusFor(result.ErrorCode, ApiResponse<MySubscriptionResponse>.Fail(result.Error!, result.ErrorCode));
+    }
+
     [HttpGet("me")]
     public async Task<IActionResult> GetMine() =>
         Ok(ApiResponse<MySubscriptionResponse>.Ok(await _subscriptions.GetMineAsync(CurrentUserId)));
@@ -85,7 +102,7 @@ public class SubscriptionsController : ControllerBase
     private IActionResult StatusFor(string? errorCode, object body) => errorCode switch
     {
         "PAYMENT_NOT_FOUND" or "PLAN_NOT_FOUND" => NotFound(body),
-        "PAYMENT_PENDING" or "PAYMENT_NOT_PENDING" => Conflict(body),
+        "PAYMENT_PENDING" or "PAYMENT_NOT_PENDING" or "PROMOTION_ALREADY_CLAIMED" or "PROMOTION_NOT_NEEDED" => Conflict(body),
         "FILE_TOO_LARGE" => StatusCode(StatusCodes.Status413PayloadTooLarge, body),
         _ => BadRequest(body)
     };
