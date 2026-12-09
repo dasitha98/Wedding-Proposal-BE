@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Wedding_Proposal_BE.Features.Admin.Application.DTOs;
 using Wedding_Proposal_BE.Features.Admin.Application.Interfaces;
+using Wedding_Proposal_BE.Features.Profiles.Application;
 using Wedding_Proposal_BE.Features.Profiles.Domain.Entities;
 using Wedding_Proposal_BE.Features.Profiles.Domain.ValueObjects;
 using Wedding_Proposal_BE.Shared.Common;
@@ -80,6 +81,12 @@ public class AdminProfileService : IAdminProfileService
             return Result.Failure<AdminProfileDetailDto>("This user already has a profile.", "PROFILE_EXISTS");
         }
 
+        var validationError = ProfileValidator.Validate(request.FirstName, request.LastName, request.DateOfBirth);
+        if (validationError is not null)
+        {
+            return Result.Failure<AdminProfileDetailDto>(validationError, "VALIDATION_ERROR");
+        }
+
         var profile = Profile.CreateBlank(request.UserId, request.FirstName.Trim(), request.LastName.Trim(), request.DateOfBirth);
         _dbContext.Profiles.Add(profile);
         await _dbContext.SaveChangesAsync();
@@ -97,6 +104,14 @@ public class AdminProfileService : IAdminProfileService
         if (profile is null)
         {
             return Result.Failure<AdminProfileDetailDto>("Profile not found.", "PROFILE_NOT_FOUND");
+        }
+
+        var validationError = ProfileValidator.Validate(
+            request.FirstName, request.LastName, request.DateOfBirth,
+            request.Photos?.Select(p => p.Uri), request.Family?.SiblingCount);
+        if (validationError is not null)
+        {
+            return Result.Failure<AdminProfileDetailDto>(validationError, "VALIDATION_ERROR");
         }
 
         if (request.DateOfBirth is { } dateOfBirth)
@@ -220,7 +235,10 @@ public class AdminProfileService : IAdminProfileService
             return Result.Failure("Photo not found.", "PHOTO_NOT_FOUND");
         }
 
-        profile.ReplacePhotos(profile.Photos.Where(ph => ph.Id != photoId).OrderBy(ph => ph.Order).Select(ph => (ph.Uri, ph.IsBlurred)));
+        // Materialize before ReplacePhotos: it clears the same collection this enumerates, so a
+        // lazy query here saw an empty list and deleting one photo wiped all of them.
+        var remaining = profile.Photos.Where(ph => ph.Id != photoId).OrderBy(ph => ph.Order).Select(ph => (ph.Uri, ph.IsBlurred)).ToList();
+        profile.ReplacePhotos(remaining);
         await _dbContext.SaveChangesAsync();
         return Result.Success();
     }

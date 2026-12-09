@@ -1,6 +1,8 @@
 using Wedding_Proposal_BE.Features.Notification.EmailNotification.Application.Interfaces;
 using Wedding_Proposal_BE.Features.Notification.EmailNotification.Infrastructure.Options;
 using Wedding_Proposal_BE.Features.Notification.EmailNotification.Infrastructure.Services;
+using Wedding_Proposal_BE.Features.Notification.InAppNotification.Application.Interfaces;
+using Wedding_Proposal_BE.Features.Notification.InAppNotification.Infrastructure.Services;
 using Wedding_Proposal_BE.Features.Notification.PushNotification.Application.Interfaces;
 using Wedding_Proposal_BE.Features.Notification.PushNotification.Infrastructure.Services;
 using Wedding_Proposal_BE.Features.Notification.SmsNotification.Application.Interfaces;
@@ -55,6 +57,8 @@ public static class NotificationServiceRegistration
         // once credentials exist.
         services.AddScoped<ISmsSender, LoggingSmsSender>();
         services.AddScoped<IPushSender, LoggingPushSender>();
+
+        services.AddScoped<IInAppNotificationService, InAppNotificationService>();
 
         return services;
     }

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
@@ -10,6 +11,7 @@ using Wedding_Proposal_BE.Features.Discover;
 using Wedding_Proposal_BE.Features.Messages;
 using Wedding_Proposal_BE.Features.Notification;
 using Wedding_Proposal_BE.Features.Profiles;
+using Wedding_Proposal_BE.Features.Safety;
 using Wedding_Proposal_BE.Features.Users;
 using Wedding_Proposal_BE.Shared.Infrastructure.Data;
 using Wedding_Proposal_BE.Shared.Infrastructure.Identity;
@@ -34,7 +36,8 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 {
     if (useInMemoryDatabase)
     {
-        options.UseInMemoryDatabase("WeddingProposalDev");
+        // Overridable so each integration-test host gets its own isolated database.
+        options.UseInMemoryDatabase(builder.Configuration["InMemoryDatabaseName"] ?? "WeddingProposalDev");
     }
     else
     {
@@ -46,13 +49,18 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 builder.Services
     .AddIdentityCore<ApplicationUser>(options =>
     {
-        options.Password.RequiredLength = 6;
+        // Length over composition rules (NIST 800-63B). Lockout counts wrong passwords at
+        // sign-in, change-password and email change (see SessionService/PasswordService).
+        options.Password.RequiredLength = Wedding_Proposal_BE.Features.Auth.Application.DTOs.PasswordLimits.MinLength;
         options.Password.RequireDigit = false;
         options.Password.RequireUppercase = false;
         options.Password.RequireLowercase = false;
         options.Password.RequireNonAlphanumeric = false;
         options.Password.RequiredUniqueChars = 0;
         options.User.RequireUniqueEmail = true;
+        options.Lockout.AllowedForNewUsers = true;
+        options.Lockout.MaxFailedAccessAttempts = AccountLockout.MaxFailedAttempts;
+        options.Lockout.DefaultLockoutTimeSpan = AccountLockout.FailedAttemptLockout;
     })
     .AddRoles<IdentityRole<Guid>>()
     .AddEntityFrameworkStores<AppDbContext>()
@@ -60,25 +68,46 @@ builder.Services
 
 builder.Services.AddAuthorization();
 
-// The Expo web dev server runs on its own origin (e.g. http://localhost:8081), so browser
-// requests to this API need CORS. Wide open in Development only — never in production.
-const string DevCorsPolicy = "DevCors";
+// Browser clients (Expo web, the admin app) live on other origins, so the API needs CORS.
+// Auth is a bearer token in the Authorization header, never a cookie, so credentialed CORS is
+// never needed — it is not enabled, which keeps a future cookie from silently becoming
+// readable cross-site. Development allows any origin; elsewhere only Cors:AllowedOrigins (or
+// any origin, without credentials, until that list is configured).
+const string CorsPolicy = "ApiCors";
+var corsAllowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
 builder.Services.AddCors(options =>
 {
-    options.AddPolicy(DevCorsPolicy, policy =>
-        policy.SetIsOriginAllowed(_ => true).AllowAnyHeader().AllowAnyMethod().AllowCredentials());
+    options.AddPolicy(CorsPolicy, policy =>
+    {
+        if (builder.Environment.IsDevelopment() || corsAllowedOrigins.Length == 0)
+        {
+            policy.AllowAnyOrigin();
+        }
+        else
+        {
+            policy.WithOrigins(corsAllowedOrigins);
+        }
+
+        policy.AllowAnyHeader().AllowAnyMethod();
+    });
 });
 
-// Rate limiting: brute-force/spam protection on login and register
+// Rate limiting: brute-force/spam protection on login and register. Partitioned per client
+// IP — a plain AddFixedWindowLimiter is one bucket shared by every caller, which would cap
+// the whole app at a handful of logins/registrations per minute across all users.
+var authPermitLimit = builder.Configuration.GetValue("RateLimiting:AuthPermitLimit", 5);
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.AddFixedWindowLimiter("auth", limiterOptions =>
-    {
-        limiterOptions.PermitLimit = 5;
-        limiterOptions.Window = TimeSpan.FromMinutes(1);
-        limiterOptions.QueueLimit = 0;
-    });
+    options.AddPolicy("auth", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = authPermitLimit,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
 });
 
 // Feature registrations (each feature owns its own DI wiring)
@@ -91,6 +120,8 @@ builder.Services.AddProfilesFeature();
 builder.Services.AddDiscoverFeature();
 builder.Services.AddMessagesFeature();
 builder.Services.AddAdminFeature();
+builder.Services.AddSafetyFeature();
+builder.Services.AddScoped<IUserDataRemover, UserDataRemover>();
 builder.Services.AddObjectStorage(builder.Configuration);
 
 builder.Services.AddControllers()
@@ -104,6 +135,25 @@ builder.Services.AddOpenApi();
 
 var app = builder.Build();
 
+// The three core roles (SuperAdmin, Admin, User) must exist before anything below seeds
+// users — DevSeedData assigns the User role, which throws if the role isn't there yet.
+using (var roleScope = app.Services.CreateScope())
+{
+    if (useInMemoryDatabase)
+    {
+        roleScope.ServiceProvider.GetRequiredService<AppDbContext>().Database.EnsureCreated();
+    }
+
+    var roleManager = roleScope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
+    foreach (var roleName in RoleNames.All)
+    {
+        if (!await roleManager.RoleExistsAsync(roleName))
+        {
+            await roleManager.CreateAsync(new IdentityRole<Guid>(roleName) { Id = Guid.NewGuid() });
+        }
+    }
+}
+
 if (useInMemoryDatabase)
 {
     app.Logger.LogWarning(
@@ -112,7 +162,6 @@ if (useInMemoryDatabase)
         "'dotnet ef database update' to switch over.");
 
     using var scope = app.Services.CreateScope();
-    scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.EnsureCreated();
     await DevSeedData.SeedAsync(scope.ServiceProvider);
 }
 else if (builder.Configuration.GetValue<bool>("SeedDatabase"))
@@ -124,20 +173,12 @@ else if (builder.Configuration.GetValue<bool>("SeedDatabase"))
     await DevSeedData.SeedAsync(scope.ServiceProvider);
 }
 
-// Always ensures the three core roles (SuperAdmin, Admin, User) exist, and seeds one admin
-// account from AdminSeed:Email/Password (appsettings.json, override via user-secrets) if it
-// doesn't exist yet — idempotent, safe to run on every startup unlike the opt-in
-// DevSeedData/SeedDatabase paths above.
+// Seeds one admin account from AdminSeed:Email/Password (appsettings.json, override via
+// user-secrets) if it doesn't exist yet — idempotent, safe to run on every startup unlike the
+// opt-in DevSeedData/SeedDatabase paths above. (Roles were ensured right after Build().)
 using (var seedScope = app.Services.CreateScope())
 {
     var roleManager = seedScope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
-    foreach (var roleName in RoleNames.All)
-    {
-        if (!await roleManager.RoleExistsAsync(roleName))
-        {
-            await roleManager.CreateAsync(new IdentityRole<Guid>(roleName) { Id = Guid.NewGuid() });
-        }
-    }
 
     // Backfills the "User" role onto any account created before role assignment existed —
     // a no-op once every user has at least one role.
@@ -164,12 +205,23 @@ using (var seedScope = app.Services.CreateScope())
         {
             adminUser = ApplicationUser.Create(adminEmail, "Admin", "User");
             adminUser.EmailConfirmed = true;
-            await userManager.CreateAsync(adminUser, adminPassword);
+            var created = await userManager.CreateAsync(adminUser, adminPassword);
+            if (!created.Succeeded)
+            {
+                app.Logger.LogError("Could not seed the admin account: {Errors}",
+                    string.Join(" ", created.Errors.Select(e => e.Description)));
+                adminUser = null;
+            }
         }
 
-        if (!await userManager.IsInRoleAsync(adminUser, RoleNames.Admin))
+        // The seeded account is the root of the role hierarchy: only a SuperAdmin can create
+        // or change other admin accounts (see AdminUserService), so it needs both roles.
+        foreach (var role in adminUser is null ? [] : new[] { RoleNames.Admin, RoleNames.SuperAdmin })
         {
-            await userManager.AddToRoleAsync(adminUser, RoleNames.Admin);
+            if (!await userManager.IsInRoleAsync(adminUser!, role))
+            {
+                await userManager.AddToRoleAsync(adminUser!, role);
+            }
         }
     }
 
@@ -180,14 +232,27 @@ using (var seedScope = app.Services.CreateScope())
     }
 }
 
+// Production runs behind a reverse proxy on 127.0.0.1, so without this every request's
+// RemoteIpAddress is the proxy's and the per-IP auth rate limit collapses into one shared
+// bucket. Only loopback proxies are trusted by default, so clients can't spoof the header.
+app.UseForwardedHeaders(new ForwardedHeadersOptions
+{
+    ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
+});
+
 app.UseMiddleware<ExceptionHandlingMiddleware>();
 
-app.MapOpenApi();
+// The OpenAPI document maps every endpoint and DTO — useful while developing, needless
+// reconnaissance for anyone else.
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi();
+}
 
 app.UseHttpsRedirection();
 app.UseStaticFiles();
 
-app.UseCors(DevCorsPolicy);
+app.UseCors(CorsPolicy);
 
 app.UseRateLimiter();
 

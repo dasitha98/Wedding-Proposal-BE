@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Wedding_Proposal_BE.Features.Discover.Application.DTOs;
 using Wedding_Proposal_BE.Features.Discover.Application.Interfaces;
+using Wedding_Proposal_BE.Features.Safety.Application;
 using Wedding_Proposal_BE.Shared.Common;
 using Wedding_Proposal_BE.Shared.Infrastructure.Data;
 
@@ -12,6 +13,7 @@ namespace Wedding_Proposal_BE.Features.Discover.Infrastructure.Services;
 public class DiscoverService : IDiscoverService
 {
     private const string SriLanka = "Sri Lanka";
+    private const int MaxPageSize = 100;
 
     private readonly AppDbContext _dbContext;
 
@@ -22,13 +24,25 @@ public class DiscoverService : IDiscoverService
 
     public async Task<Result<DiscoverResultResponse>> GetProfilesAsync(Guid? viewerUserId, DiscoverFiltersRequest filters)
     {
+        // Clamp everything that comes straight from the query string: an out-of-range age made
+        // DateOnly.AddYears throw (500), an unbounded pageSize let one request read every
+        // profile, and a huge page overflowed the Skip offset.
+        var minAge = Math.Clamp(filters.MinAge, 0, 150);
+        var maxAge = Math.Clamp(filters.MaxAge, 0, 150);
+        var pageSize = filters.PageSize <= 0 ? 14 : Math.Min(filters.PageSize, MaxPageSize);
+        var page = Math.Clamp(filters.Page, 1, int.MaxValue / pageSize);
+
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
-        var maxDateOfBirth = today.AddYears(-filters.MinAge);
-        var minDateOfBirth = today.AddYears(-(filters.MaxAge + 1)).AddDays(1);
+        var maxDateOfBirth = today.AddYears(-minAge);
+        var minDateOfBirth = today.AddYears(-(maxAge + 1)).AddDays(1);
+
+        // Profiles the viewer blocked, or was blocked by, never appear in their results.
+        var blockedPeers = viewerUserId is { } viewer ? await _dbContext.BlockedPeerIdsAsync(viewer) : [];
 
         var query = _dbContext.Profiles
             .Include(p => p.Photos)
             .Where(p => viewerUserId == null || p.UserId != viewerUserId)
+            .Where(p => !blockedPeers.Contains(p.UserId))
             .Where(p => p.DateOfBirth >= minDateOfBirth && p.DateOfBirth <= maxDateOfBirth)
             .AsQueryable();
 
@@ -95,7 +109,7 @@ public class DiscoverService : IDiscoverService
 
         if (filters.OnlyWithPhotos)
         {
-            query = query.Where(p => p.Photos.Any());
+            query = query.Where(p => p.Photos.Any(ph => !ph.IsBlurred));
         }
 
         query = filters.SortBy == "oldest"
@@ -103,8 +117,6 @@ public class DiscoverService : IDiscoverService
             : query.OrderByDescending(p => p.CreatedAt);
 
         var totalCount = await query.CountAsync();
-        var pageSize = filters.PageSize <= 0 ? 14 : filters.PageSize;
-        var page = filters.Page <= 0 ? 1 : filters.Page;
         var totalPages = Math.Max(1, (int)Math.Ceiling(totalCount / (double)pageSize));
 
         var profiles = await query
@@ -128,7 +140,9 @@ public class DiscoverService : IDiscoverService
             p.Profession.Occupation,
             p.CreatedAt,
             p.IsGold,
-            p.Photos.OrderBy(ph => ph.Order).Select(ph => ph.Uri).ToList(),
+            // Private photos are gated by ProfileAccessPolicy on the profile itself; browse
+            // cards only ever carry public ones.
+            p.Photos.Where(ph => !ph.IsBlurred).OrderBy(ph => ph.Order).Select(ph => ph.Uri).ToList(),
             p.Hobbies,
             p.Verification.IdentityVerified))
             .ToList();

@@ -14,7 +14,9 @@ public class TokenClaimsFactory
             new(JwtRegisteredClaimNamesCompat.Sub, user.Id.ToString()),
             new(ClaimTypes.NameIdentifier, user.Id.ToString()),
             new(ClaimTypes.Email, user.Email ?? string.Empty),
-            new(JwtRegisteredClaimNamesCompat.Jti, Guid.NewGuid().ToString())
+            new(JwtRegisteredClaimNamesCompat.Jti, Guid.NewGuid().ToString()),
+            // Checked on every request by AccessTokenRevocationCheck.
+            new(AccessTokenRevocationCheck.SecurityStampClaim, user.SecurityStamp ?? string.Empty)
         };
 
         claims.AddRange(roles.Select(role => new Claim(ClaimTypes.Role, role)));

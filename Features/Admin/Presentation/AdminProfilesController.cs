@@ -10,6 +10,7 @@ namespace Wedding_Proposal_BE.Features.Admin.Presentation;
 [ApiController]
 [Route("api/admin/profiles")]
 [Authorize(Roles = RoleNames.AdminAccess)]
+[AdminAudited]
 public class AdminProfilesController : ControllerBase
 {
     private readonly IAdminProfileService _service;

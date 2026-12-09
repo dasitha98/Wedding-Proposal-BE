@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Wedding_Proposal_BE.Features.Profiles.Application;
 using Wedding_Proposal_BE.Features.Profiles.Domain.Entities;
 
 namespace Wedding_Proposal_BE.Features.Profiles.Infrastructure.Configurations;
@@ -17,6 +18,7 @@ public class ProfileConfiguration : IEntityTypeConfiguration<Profile>
         builder.Property(p => p.AboutMe).HasMaxLength(1000);
         builder.Property(p => p.Hobbies).HasColumnType("text[]");
         builder.Property(p => p.Interests).HasColumnType("text[]");
+        builder.Property(p => p.ContactPhoneNumber).HasMaxLength(ProfileValidator.MaxPhoneLength);
 
         builder.HasIndex(p => p.UserId).IsUnique();
 

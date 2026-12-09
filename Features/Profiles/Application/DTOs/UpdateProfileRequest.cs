@@ -27,6 +27,16 @@ public class UpdateProfileRequest
     public FamilyUpdate? Family { get; set; }
     public LifestyleUpdate? Lifestyle { get; set; }
     public AssetsUpdate? Assets { get; set; }
+    public ContactUpdate? Contact { get; set; }
+}
+
+public class ContactUpdate
+{
+    /// An empty string removes the number; null leaves it unchanged.
+    public string? PhoneNumber { get; set; }
+
+    /// Privacy: whether connections may see the number (see ProfileAccessPolicy).
+    public bool? ShowToConnections { get; set; }
 }
 
 public class BasicInfoUpdate

@@ -8,7 +8,8 @@ namespace Wedding_Proposal_BE.Shared.Middleware;
 /// doesn't cause a write on every single call (Middleware Pipeline Pattern).
 public class LastActiveTrackingMiddleware
 {
-    private static readonly TimeSpan Throttle = TimeSpan.FromMinutes(10);
+    // Kept well under Presence.OnlineWindow (5 min) so "Online now" stays accurate.
+    private static readonly TimeSpan Throttle = TimeSpan.FromMinutes(1);
 
     private readonly RequestDelegate _next;
     private readonly ILogger<LastActiveTrackingMiddleware> _logger;
@@ -31,9 +32,24 @@ public class LastActiveTrackingMiddleware
         try
         {
             var staleBefore = DateTime.UtcNow - Throttle;
-            await dbContext.Users
-                .Where(u => u.Id == userId && (u.LastActiveAt == null || u.LastActiveAt < staleBefore))
-                .ExecuteUpdateAsync(s => s.SetProperty(u => u.LastActiveAt, DateTime.UtcNow));
+            var now = DateTime.UtcNow;
+            if (dbContext.Database.IsRelational())
+            {
+                await dbContext.Users
+                    .Where(u => u.Id == userId && (u.LastActiveAt == null || u.LastActiveAt < staleBefore))
+                    .ExecuteUpdateAsync(s => s.SetProperty(u => u.LastActiveAt, now));
+            }
+            else
+            {
+                // The in-memory provider (dev without Postgres, integration tests) has no
+                // ExecuteUpdate — without this fallback presence never updated there at all.
+                var user = await dbContext.Users.FirstOrDefaultAsync(u => u.Id == userId);
+                if (user is not null && (user.LastActiveAt == null || user.LastActiveAt < staleBefore))
+                {
+                    dbContext.Entry(user).Property(u => u.LastActiveAt).CurrentValue = now;
+                    await dbContext.SaveChangesAsync();
+                }
+            }
         }
         catch (Exception ex)
         {

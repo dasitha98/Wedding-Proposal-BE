@@ -121,18 +121,23 @@ public class AuthController : ControllerBase
             : BadRequest(ApiResponse.Fail(result.Error!, result.ErrorCode));
     }
 
+    /// Returns a fresh session: changing the password signs out every existing one, including
+    /// the caller's previous tokens.
     [HttpPost("change-password")]
     [Authorize]
+    [EnableRateLimiting("auth")]
     public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest request)
     {
         var result = await _passwordService.ChangePasswordAsync(CurrentUserId, request.CurrentPassword, request.NewPassword);
         return result.IsSuccess
-            ? Ok(ApiResponse.Ok())
-            : BadRequest(ApiResponse.Fail(result.Error!, result.ErrorCode));
+            ? Ok(ApiResponse<AuthResponse>.Ok(result.Value))
+            : BadRequest(ApiResponse<AuthResponse>.Fail(result.Error!, result.ErrorCode));
     }
 
+    /// Rate limited because changing the email checks the current password.
     [HttpPut("account")]
     [Authorize]
+    [EnableRateLimiting("auth")]
     public async Task<IActionResult> UpdateAccount([FromBody] UpdateAccountRequest request)
     {
         var result = await _accountService.UpdateAccountAsync(CurrentUserId, request);

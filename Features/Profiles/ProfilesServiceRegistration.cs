@@ -8,6 +8,7 @@ public static class ProfilesServiceRegistration
     public static IServiceCollection AddProfilesFeature(this IServiceCollection services)
     {
         services.AddScoped<IProfileService, ProfileService>();
+        services.AddScoped<IConnectionNotifier, ConnectionNotifier>();
 
         return services;
     }

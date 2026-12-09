@@ -10,6 +10,7 @@ namespace Wedding_Proposal_BE.Features.Admin.Presentation;
 [ApiController]
 [Route("api/admin")]
 [Authorize(Roles = RoleNames.AdminAccess)]
+[AdminAudited]
 public class AdminSecurityController : ControllerBase
 {
     private readonly IAdminSecurityService _service;

@@ -12,4 +12,9 @@ public class UpdateAccountRequest
 
     [Required, EmailAddress]
     public string Email { get; set; } = string.Empty;
+
+    /// Required when Email changes (for accounts that have a password): a stolen access token
+    /// alone must not be enough to move the account to an attacker-controlled address.
+    [MaxLength(PasswordLimits.MaxLength)]
+    public string? CurrentPassword { get; set; }
 }

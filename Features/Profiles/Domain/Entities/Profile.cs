@@ -24,6 +24,15 @@ public class Profile
     public List<string> Hobbies { get; private set; } = [];
     public List<string> Interests { get; private set; } = [];
     public bool IsGold { get; private set; }
+
+    /// Contact number shown to connections (as ProfileAccessPolicy allows) and used for SMS
+    /// notifications. Null until the member adds one.
+    public string? ContactPhoneNumber { get; private set; }
+
+    /// Privacy setting: whether connections may see ContactPhoneNumber at all. SMS
+    /// notifications to the owner are unaffected.
+    public bool ShowContactToConnections { get; private set; } = true;
+
     public DateTime CreatedAt { get; private set; }
     public DateTime UpdatedAt { get; private set; }
 
@@ -73,6 +82,15 @@ public class Profile
     public void UpdateDateOfBirth(DateOnly dateOfBirth)
     {
         DateOfBirth = dateOfBirth;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// Used to keep the profile's display name in step with the account name (see
+    /// AccountService.UpdateAccountAsync) — the two are stored separately.
+    public void UpdateName(string firstName, string lastName)
+    {
+        FirstName = firstName;
+        LastName = lastName;
         UpdatedAt = DateTime.UtcNow;
     }
 
@@ -151,6 +169,13 @@ public class Profile
     public void UpdateVerification(Verification verification)
     {
         Verification = verification;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    public void UpdateContact(string? contactPhoneNumber, bool showContactToConnections)
+    {
+        ContactPhoneNumber = string.IsNullOrWhiteSpace(contactPhoneNumber) ? null : contactPhoneNumber.Trim();
+        ShowContactToConnections = showContactToConnections;
         UpdatedAt = DateTime.UtcNow;
     }
 

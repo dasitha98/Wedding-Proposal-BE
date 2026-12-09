@@ -21,13 +21,15 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Restore dependencies
-        run: dotnet restore
+        run: dotnet restore Wedding-Proposal-BE.slnx
 
       - name: Build
-        run: dotnet build --configuration Release --no-restore
+        run: dotnet build Wedding-Proposal-BE.slnx --configuration Release --no-restore
 
       - name: Test
-        run: dotnet test --configuration Release --no-build
+        # Integration tests run the real API in-process on an in-memory database with fake
+        # email/storage — no secrets needed. A failing test stops the deploy below.
+        run: dotnet test Wedding-Proposal-BE.slnx --configuration Release --no-build
 
       - name: Deploy to DigitalOcean
         uses: appleboy/ssh-action@v1.2.2
@@ -100,7 +102,9 @@ jobs:
             git reset --hard origin/production
 
             echo "Publishing application..."
-            dotnet publish -c Release -o "$APP_DIR/publish"
+            # Name the project: the repo root also holds the .slnx (app + tests), and a bare
+            # "dotnet publish" refuses to pick between them.
+            dotnet publish Wedding-Proposal-BE.csproj -c Release -o "$APP_DIR/publish"
 
             echo "Configuring API environment..."
 
