@@ -86,7 +86,25 @@ public static class Api
     }
 
     /// Registers a brand-new account through the real OTP flow and gives it a valid profile.
-    public static async Task<TestUser> RegisterAsync(this HttpClient client, ApiFactory factory, string firstName = "Test", string? email = null)
+    public static async Task<TestUser> RegisterAsync(this HttpClient client, ApiFactory factory, string firstName = "Test", string? email = null, bool paid = false)
+    {
+        var user = await RegisterUnpaidAsync(client, factory, firstName, email);
+        if (paid)
+        {
+            await client.SetPaidAsync(user, true);
+        }
+
+        return user;
+    }
+
+    /// Paid (Gold) membership is granted by an admin — there is no self-service payment yet.
+    public static async Task SetPaidAsync(this HttpClient client, TestUser user, bool paid)
+    {
+        var admin = await client.LoginAsync(ApiFactory.AdminEmail, ApiFactory.AdminPassword);
+        (await client.ApiPut($"/api/admin/profiles/{user.ProfileId}", admin, new { isGold = paid })).AssertOk();
+    }
+
+    private static async Task<TestUser> RegisterUnpaidAsync(HttpClient client, ApiFactory factory, string firstName, string? email)
     {
         email ??= $"user-{Guid.NewGuid():N}@example.test";
         const string password = "Secret123";

@@ -9,8 +9,8 @@ public class MessagingTests(ApiFactory factory) : IClassFixture<ApiFactory>
     [Fact]
     public async Task Conversation_is_paged_newest_first_with_a_cursor_for_older_history()
     {
-        var alice = await _client.RegisterAsync(factory, "Alice");
-        var bob = await _client.RegisterAsync(factory, "Bob");
+        var alice = await _client.RegisterAsync(factory, "Alice", paid: true);
+        var bob = await _client.RegisterAsync(factory, "Bob", paid: true);
         await _client.ConnectAsync(alice, bob);
         for (var i = 1; i <= 7; i++)
         {
@@ -41,8 +41,8 @@ public class MessagingTests(ApiFactory factory) : IClassFixture<ApiFactory>
     [Fact]
     public async Task Read_ticks_flip_when_the_other_party_opens_the_conversation()
     {
-        var alice = await _client.RegisterAsync(factory, "Alice");
-        var bob = await _client.RegisterAsync(factory, "Bob");
+        var alice = await _client.RegisterAsync(factory, "Alice", paid: true);
+        var bob = await _client.RegisterAsync(factory, "Bob", paid: true);
         await _client.ConnectAsync(alice, bob);
 
         var sent = (await _client.ApiPost($"/api/messages/conversations/{bob.ProfileId}", alice, new { text = "are you there?" })).AssertOk();
@@ -69,8 +69,8 @@ public class MessagingTests(ApiFactory factory) : IClassFixture<ApiFactory>
     [Fact]
     public async Task Presence_reflects_recent_activity()
     {
-        var alice = await _client.RegisterAsync(factory, "Alice");
-        var bob = await _client.RegisterAsync(factory, "Bob");
+        var alice = await _client.RegisterAsync(factory, "Alice", paid: true);
+        var bob = await _client.RegisterAsync(factory, "Bob", paid: true);
 
         // Bob has just made authenticated requests, so Alice sees him online.
         var profile = (await _client.ApiGet($"/api/profiles/{bob.ProfileId}", alice)).AssertOk().Data!;
@@ -97,8 +97,8 @@ public class MessagingTests(ApiFactory factory) : IClassFixture<ApiFactory>
     [Fact]
     public async Task Messaging_rules_still_apply()
     {
-        var alice = await _client.RegisterAsync(factory, "Alice");
-        var bob = await _client.RegisterAsync(factory, "Bob");
+        var alice = await _client.RegisterAsync(factory, "Alice", paid: true);
+        var bob = await _client.RegisterAsync(factory, "Bob", paid: true);
         (await _client.ApiPost($"/api/messages/conversations/{bob.ProfileId}", alice, new { text = "hi" })).AssertError("NOT_CONNECTED");
         await _client.ConnectAsync(alice, bob);
         (await _client.ApiPost($"/api/messages/conversations/{bob.ProfileId}", alice, new { text = "   " })).AssertError("EMPTY_MESSAGE");

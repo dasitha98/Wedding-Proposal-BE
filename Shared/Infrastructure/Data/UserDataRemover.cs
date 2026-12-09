@@ -70,6 +70,10 @@ public class UserDataRemover : IUserDataRemover
         // moderation record (with the reported name snapshotted) and admins may still need it.
         _dbContext.Reports.RemoveRange(await _dbContext.Reports.Where(r => r.ReporterUserId == userId).ToListAsync());
 
+        // Notifications they received go with them. Ones *about* them (in other members'
+        // feeds) are kept as history; opening their profile then simply reports it missing.
+        _dbContext.UserNotifications.RemoveRange(await _dbContext.UserNotifications.Where(n => n.UserId == userId).ToListAsync());
+
         _dbContext.RefreshTokens.RemoveRange(await _dbContext.RefreshTokens.Where(t => t.UserId == userId).ToListAsync());
 
         var email = user.Email?.ToLowerInvariant();

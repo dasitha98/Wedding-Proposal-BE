@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Wedding_Proposal_BE.Features.Admin.Domain.Entities;
 using Wedding_Proposal_BE.Features.Auth.Domain.Entities;
 using Wedding_Proposal_BE.Features.Messages.Domain.Entities;
+using Wedding_Proposal_BE.Features.Notification.InAppNotification.Domain.Entities;
 using Wedding_Proposal_BE.Features.Profiles.Domain.Entities;
 using Wedding_Proposal_BE.Features.Safety.Domain.Entities;
 using Wedding_Proposal_BE.Shared.Infrastructure.Identity;
@@ -28,6 +29,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
     public DbSet<UserBlock> UserBlocks => Set<UserBlock>();
     public DbSet<Report> Reports => Set<Report>();
     public DbSet<AdminAuditLog> AdminAuditLogs => Set<AdminAuditLog>();
+    public DbSet<UserNotification> UserNotifications => Set<UserNotification>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {

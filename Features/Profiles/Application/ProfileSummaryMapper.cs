@@ -12,7 +12,8 @@ public static class ProfileSummaryMapper
         profile.Id,
         profile.FirstName,
         profile.LastName,
-        profile.Photos.OrderBy(p => p.Order).Select(p => p.Uri).FirstOrDefault(),
+        // Lists are seen by anyone, so only a public (non-private) photo may be the thumbnail.
+        profile.Photos.Where(p => !p.IsBlurred).OrderBy(p => p.Order).Select(p => p.Uri).FirstOrDefault(),
         profile.CalculateAge(),
         profile.Residency.City,
         Presence.Label(ownerLastActiveAt),

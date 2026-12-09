@@ -109,7 +109,7 @@ public class DiscoverService : IDiscoverService
 
         if (filters.OnlyWithPhotos)
         {
-            query = query.Where(p => p.Photos.Any());
+            query = query.Where(p => p.Photos.Any(ph => !ph.IsBlurred));
         }
 
         query = filters.SortBy == "oldest"
@@ -140,7 +140,9 @@ public class DiscoverService : IDiscoverService
             p.Profession.Occupation,
             p.CreatedAt,
             p.IsGold,
-            p.Photos.OrderBy(ph => ph.Order).Select(ph => ph.Uri).ToList(),
+            // Private photos are gated by ProfileAccessPolicy on the profile itself; browse
+            // cards only ever carry public ones.
+            p.Photos.Where(ph => !ph.IsBlurred).OrderBy(ph => ph.Order).Select(ph => ph.Uri).ToList(),
             p.Hobbies,
             p.Verification.IdentityVerified))
             .ToList();

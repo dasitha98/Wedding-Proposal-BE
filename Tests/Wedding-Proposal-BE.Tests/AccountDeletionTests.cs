@@ -9,8 +9,8 @@ public class AccountDeletionTests(ApiFactory factory) : IClassFixture<ApiFactory
     [Fact]
     public async Task Deleting_your_account_requires_the_password_and_removes_everything()
     {
-        var alice = await _client.RegisterAsync(factory, "Alice");
-        var bob = await _client.RegisterAsync(factory, "Bob");
+        var alice = await _client.RegisterAsync(factory, "Alice", paid: true);
+        var bob = await _client.RegisterAsync(factory, "Bob", paid: true);
         await _client.ConnectAsync(alice, bob);
         (await _client.ApiPost($"/api/messages/conversations/{bob.ProfileId}", alice, new { text = "hello" })).AssertOk();
         (await _client.ApiPost($"/api/profiles/{alice.ProfileId}/favourite", bob)).AssertOk();
@@ -45,8 +45,8 @@ public class AccountDeletionTests(ApiFactory factory) : IClassFixture<ApiFactory
     [Fact]
     public async Task Reports_against_a_deleted_user_stay_in_the_admin_queue()
     {
-        var alice = await _client.RegisterAsync(factory, "Alice");
-        var bob = await _client.RegisterAsync(factory, "Bob");
+        var alice = await _client.RegisterAsync(factory, "Alice", paid: true);
+        var bob = await _client.RegisterAsync(factory, "Bob", paid: true);
         var report = (await _client.ApiPost("/api/reports", alice, new { profileId = bob.ProfileId, reason = "scam" })).AssertOk();
         (await _client.ApiPost("/api/users/me/delete", bob, new { password = bob.Password })).AssertOk();
 

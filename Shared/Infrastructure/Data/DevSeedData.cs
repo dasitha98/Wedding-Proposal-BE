@@ -141,7 +141,11 @@ public static class DevSeedData
             // 3-photo cap (see PhotoUploadGrid's MAX_PHOTOS).
             var photoCount = i % 7 == 0 ? 0 : 1 + i % 3;
             profile.ReplacePhotos(Enumerable.Range(0, photoCount)
-                .Select(photoIndex => ($"https://picsum.photos/seed/wedproposal{i}-{photoIndex}/600/600", false)));
+                // Every profile's third photo is private, exercising the locked-photo UI.
+                .Select(photoIndex => ($"https://picsum.photos/seed/wedproposal{i}-{photoIndex}/600/600", photoIndex == 2)));
+
+            // Every 5th member keeps their number to themselves (privacy setting off).
+            profile.UpdateContact($"+94 77 {100 + i:000} {1000 + i * 37 % 9000:0000}", showContactToConnections: i % 5 != 0);
 
             profile.UpdateBasics(
                 firstName,

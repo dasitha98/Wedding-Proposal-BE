@@ -1,8 +1,20 @@
+using Wedding_Proposal_BE.Features.Profiles.Application;
 using Wedding_Proposal_BE.Features.Profiles.Domain.Enums;
 
 namespace Wedding_Proposal_BE.Features.Profiles.Application.DTOs;
 
-public record PhotoResponse(string Uri, bool IsBlurred);
+/// IsBlurred is the owner's per-photo "private" setting. A private photo the viewer may not
+/// see is IsLocked with a null Uri — the address never leaves the API.
+public record PhotoResponse(string? Uri, bool IsBlurred, bool IsLocked);
+
+/// What the viewer may see of / do with this profile — see ProfileAccessPolicy. Sections
+/// that are not Unlocked are absent (null) in the ProfileResponse itself.
+public record ProfileAccessResponse(
+    bool ViewerIsPaid,
+    AccessState Details,
+    AccessState PrivatePhotos,
+    AccessState Contact,
+    AccessState Messaging);
 
 /// Lightweight profile shape for list screens (requests, favourites) that don't need the
 /// full ProfileResponse's sectioned detail.
@@ -21,7 +33,8 @@ public record ConnectionRequestResponse(
     Guid RequestId,
     ProfileSummaryResponse OtherParty,
     string Status,
-    DateTime CreatedAt);
+    DateTime CreatedAt,
+    string Message);
 
 public record BasicInfoResponse(Gender Gender, string Race, string Religion, string Caste, string DateOfBirthMasked, MaritalStatus MaritalStatus, string HeightLabel);
 
@@ -60,9 +73,10 @@ public record ProfileResponse(
     EducationResponse Education,
     ProfessionResponse Profession,
     ResidencyResponse Residency,
-    FamilyResponse Family,
-    LifestyleResponse Lifestyle,
-    AssetsResponse Assets,
+    /// Restricted details: null unless Access.Details is Unlocked.
+    FamilyResponse? Family,
+    LifestyleResponse? Lifestyle,
+    AssetsResponse? Assets,
     IReadOnlyList<string> Hobbies,
     IReadOnlyList<string> Interests,
     VerificationResponse Verification,
@@ -70,4 +84,9 @@ public record ProfileResponse(
     bool IsGold,
     bool IsOnline,
     /// True when the viewer has blocked this profile (they can still open it to unblock).
-    bool IsBlocked);
+    bool IsBlocked,
+    /// Null unless Access.Contact is Unlocked (always present for the owner, if set).
+    string? ContactPhoneNumber,
+    /// The owner's privacy setting — only reported to the owner, null for everyone else.
+    bool? ShowContactToConnections,
+    ProfileAccessResponse Access);

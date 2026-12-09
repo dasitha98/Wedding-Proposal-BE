@@ -23,7 +23,9 @@ public record ConversationSummaryResponse(
     bool IsLastMessageMine,
     /// Only meaningful when IsLastMessageMine: has the other party read it yet.
     bool IsLastMessageRead,
-    int UnreadCount);
+    int UnreadCount,
+    /// The viewer isn't subscribed: LastMessageText is withheld and the thread won't open.
+    bool IsLocked);
 
 public class SendMessageRequest
 {

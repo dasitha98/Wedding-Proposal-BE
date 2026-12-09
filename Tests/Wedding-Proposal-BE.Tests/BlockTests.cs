@@ -9,8 +9,8 @@ public class BlockTests(ApiFactory factory) : IClassFixture<ApiFactory>
     [Fact]
     public async Task Blocking_hides_each_user_from_the_other_and_ends_the_connection()
     {
-        var alice = await _client.RegisterAsync(factory, "Alice");
-        var bob = await _client.RegisterAsync(factory, "Bob");
+        var alice = await _client.RegisterAsync(factory, "Alice", paid: true);
+        var bob = await _client.RegisterAsync(factory, "Bob", paid: true);
         await _client.ConnectAsync(alice, bob);
         (await _client.ApiPost($"/api/profiles/{bob.ProfileId}/favourite", alice)).AssertOk();
         (await _client.ApiPost($"/api/messages/conversations/{bob.ProfileId}", alice, new { text = "hi" })).AssertOk();
@@ -46,8 +46,8 @@ public class BlockTests(ApiFactory factory) : IClassFixture<ApiFactory>
     [Fact]
     public async Task Blocked_list_and_unblock_restore_visibility_but_not_the_connection()
     {
-        var alice = await _client.RegisterAsync(factory, "Alice");
-        var bob = await _client.RegisterAsync(factory, "Bob");
+        var alice = await _client.RegisterAsync(factory, "Alice", paid: true);
+        var bob = await _client.RegisterAsync(factory, "Bob", paid: true);
         await _client.ConnectAsync(alice, bob);
 
         (await _client.ApiPost($"/api/blocks/{bob.ProfileId}", alice)).AssertOk();
@@ -68,8 +68,8 @@ public class BlockTests(ApiFactory factory) : IClassFixture<ApiFactory>
     [Fact]
     public async Task Blocking_does_not_reset_the_decline_limit()
     {
-        var alice = await _client.RegisterAsync(factory, "Alice");
-        var bob = await _client.RegisterAsync(factory, "Bob");
+        var alice = await _client.RegisterAsync(factory, "Alice", paid: true);
+        var bob = await _client.RegisterAsync(factory, "Bob", paid: true);
 
         // Alice requests, Bob declines, Alice re-requests (pending, DeclineCount = 1).
         (await _client.ApiPost($"/api/profiles/{bob.ProfileId}/requests", alice)).AssertOk();
@@ -87,7 +87,7 @@ public class BlockTests(ApiFactory factory) : IClassFixture<ApiFactory>
     [Fact]
     public async Task Cannot_block_yourself_or_a_missing_profile()
     {
-        var alice = await _client.RegisterAsync(factory, "Alice");
+        var alice = await _client.RegisterAsync(factory, "Alice", paid: true);
         (await _client.ApiPost($"/api/blocks/{alice.ProfileId}", alice)).AssertError("INVALID_TARGET");
         (await _client.ApiPost($"/api/blocks/{Guid.NewGuid()}", alice)).AssertError("PROFILE_NOT_FOUND");
         Assert.Equal(System.Net.HttpStatusCode.Unauthorized, (await _client.ApiPost($"/api/blocks/{alice.ProfileId}")).Status);

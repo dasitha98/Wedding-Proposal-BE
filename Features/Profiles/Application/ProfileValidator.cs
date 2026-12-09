@@ -10,14 +10,24 @@ public static class ProfileValidator
     public const int MaxNameLength = 50;
     public const int MaxPhotos = 10;
     public const int MaxSiblingCount = 30;
+    public const int MaxPhoneLength = 20;
+    private const int MinPhoneDigits = 7;
+    private const int MaxPhoneDigits = 15; // E.164
 
+    /// contactPhoneNumber: an empty string means "clear it" and is valid.
     public static string? Validate(
         string? firstName = null,
         string? lastName = null,
         DateOnly? dateOfBirth = null,
         IEnumerable<string>? photoUris = null,
-        int? siblingCount = null)
+        int? siblingCount = null,
+        string? contactPhoneNumber = null)
     {
+        if (contactPhoneNumber is not null && !IsValidPhoneNumber(contactPhoneNumber))
+        {
+            return "Please enter a valid contact number (digits, spaces, dashes, brackets and a leading +).";
+        }
+
         if (firstName is not null && (string.IsNullOrWhiteSpace(firstName) || firstName.Trim().Length > MaxNameLength))
         {
             return $"First name is required and must be at most {MaxNameLength} characters.";
@@ -66,6 +76,29 @@ public static class ProfileValidator
         }
 
         return null;
+    }
+
+    private static bool IsValidPhoneNumber(string phoneNumber)
+    {
+        var trimmed = phoneNumber.Trim();
+        if (trimmed.Length == 0)
+        {
+            return true;
+        }
+
+        if (trimmed.Length > MaxPhoneLength)
+        {
+            return false;
+        }
+
+        var body = trimmed.StartsWith('+') ? trimmed[1..] : trimmed;
+        if (!body.All(c => char.IsAsciiDigit(c) || c is ' ' or '-' or '(' or ')'))
+        {
+            return false;
+        }
+
+        var digits = body.Count(char.IsAsciiDigit);
+        return digits is >= MinPhoneDigits and <= MaxPhoneDigits;
     }
 
     /// Absolute http(s) URLs (CDN uploads, external images), or a root-relative path served

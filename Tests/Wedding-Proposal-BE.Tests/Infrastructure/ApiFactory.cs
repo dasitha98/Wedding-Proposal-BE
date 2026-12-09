@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Wedding_Proposal_BE.Features.Notification.EmailNotification.Application.Interfaces;
+using Wedding_Proposal_BE.Features.Notification.SmsNotification.Application.Interfaces;
 using Wedding_Proposal_BE.Shared.Infrastructure.Storage;
 
 namespace Wedding_Proposal_BE.Tests.Infrastructure;
@@ -22,6 +23,7 @@ public class ApiFactory : WebApplicationFactory<Program>
     public const string DemoPassword = "Password123";
 
     public CapturingEmailSender Emails { get; } = new();
+    public CapturingSmsSender Sms { get; } = new();
 
     /// Lower this before the host starts (first CreateClient) to test the auth rate limit.
     public int AuthPermitLimit { get; set; } = 100_000;
@@ -54,6 +56,8 @@ public class ApiFactory : WebApplicationFactory<Program>
         {
             services.RemoveAll<IEmailSender>();
             services.AddSingleton<IEmailSender>(Emails);
+            services.RemoveAll<ISmsSender>();
+            services.AddSingleton<ISmsSender>(Sms);
             services.RemoveAll<IObjectStorageService>();
             services.AddSingleton<IObjectStorageService, FakeObjectStorage>();
         });
@@ -102,4 +106,22 @@ public class FakeObjectStorage : IObjectStorageService
 {
     public Task<string> UploadAsync(Stream content, string key, string contentType, CancellationToken cancellationToken = default) =>
         Task.FromResult($"https://cdn.example.test/{key}");
+}
+
+public record SentSms(string PhoneNumber, string Message);
+
+public class CapturingSmsSender : ISmsSender
+{
+    private readonly ConcurrentQueue<SentSms> _sent = new();
+
+    public IReadOnlyList<SentSms> Sent => _sent.ToList();
+
+    public Task SendAsync(string phoneNumber, string message)
+    {
+        _sent.Enqueue(new SentSms(phoneNumber, message));
+        return Task.CompletedTask;
+    }
+
+    public IReadOnlyList<string> To(string phoneNumber) =>
+        _sent.Where(s => s.PhoneNumber == phoneNumber).Select(s => s.Message).ToList();
 }

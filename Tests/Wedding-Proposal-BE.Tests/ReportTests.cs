@@ -9,8 +9,8 @@ public class ReportTests(ApiFactory factory) : IClassFixture<ApiFactory>
     [Fact]
     public async Task Reporting_a_message_reaches_the_admin_queue_and_admin_can_suspend()
     {
-        var alice = await _client.RegisterAsync(factory, "Alice");
-        var bob = await _client.RegisterAsync(factory, "Bob");
+        var alice = await _client.RegisterAsync(factory, "Alice", paid: true);
+        var bob = await _client.RegisterAsync(factory, "Bob", paid: true);
         await _client.ConnectAsync(alice, bob);
         var sent = (await _client.ApiPost($"/api/messages/conversations/{alice.ProfileId}", bob, new { text = "rude message" })).AssertOk();
         var messageId = sent.Data!["id"]!.GetValue<string>();
@@ -50,9 +50,9 @@ public class ReportTests(ApiFactory factory) : IClassFixture<ApiFactory>
     [Fact]
     public async Task Report_validation()
     {
-        var alice = await _client.RegisterAsync(factory, "Alice");
-        var bob = await _client.RegisterAsync(factory, "Bob");
-        var carol = await _client.RegisterAsync(factory, "Carol");
+        var alice = await _client.RegisterAsync(factory, "Alice", paid: true);
+        var bob = await _client.RegisterAsync(factory, "Bob", paid: true);
+        var carol = await _client.RegisterAsync(factory, "Carol", paid: true);
         await _client.ConnectAsync(bob, carol);
         var bobToCarol = (await _client.ApiPost($"/api/messages/conversations/{carol.ProfileId}", bob, new { text = "private" })).AssertOk();
 
@@ -75,7 +75,7 @@ public class ReportTests(ApiFactory factory) : IClassFixture<ApiFactory>
     [Fact]
     public async Task Regular_users_cannot_use_the_admin_report_endpoints()
     {
-        var alice = await _client.RegisterAsync(factory, "Alice");
+        var alice = await _client.RegisterAsync(factory, "Alice", paid: true);
         Assert.Equal(System.Net.HttpStatusCode.Forbidden, (await _client.ApiGet("/api/admin/reports", alice)).Status);
         Assert.Equal(System.Net.HttpStatusCode.Forbidden, (await _client.ApiGet("/api/admin/audit-logs", alice)).Status);
     }

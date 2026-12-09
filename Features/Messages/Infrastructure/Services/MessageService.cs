@@ -18,6 +18,8 @@ public class MessageService : IMessageService
     private const int MaxMessageLength = 2000;
     public const int DefaultPageSize = 30;
     public const int MaxPageSize = 100;
+    public const string SubscriptionRequiredCode = "SUBSCRIPTION_REQUIRED";
+    private const string SubscriptionRequiredMessage = "Subscribe to read and send messages.";
 
     private readonly AppDbContext _dbContext;
 
@@ -83,6 +85,8 @@ public class MessageService : IMessageService
     public async Task<Result<IReadOnlyList<ConversationSummaryResponse>>> GetConversationsAsync(Guid currentUserId)
     {
         var blocked = await _dbContext.BlockedPeerIdsAsync(currentUserId);
+        // Unpaid members still see who wrote to them (a reason to subscribe), never what.
+        var isLocked = !await _dbContext.IsPaidAsync(currentUserId);
         var conversations = await _dbContext.Conversations
             .Where(c => c.UserAId == currentUserId || c.UserBId == currentUserId)
             .ToListAsync();
@@ -117,11 +121,12 @@ public class MessageService : IMessageService
             summaries.Add(new ConversationSummaryResponse(
                 otherProfile.Id,
                 ProfileSummaryMapper.ToSummary(otherProfile, lastActive.GetValueOrDefault(otherUserId)),
-                lastMessage.Text,
+                isLocked ? null : lastMessage.Text,
                 lastMessage.SentAt,
                 lastMessage.SenderUserId == currentUserId,
                 otherLastReadAt is { } read && read >= lastMessage.SentAt,
-                unreadCount));
+                unreadCount,
+                isLocked));
         }
 
         return Result.Success<IReadOnlyList<ConversationSummaryResponse>>(
@@ -176,6 +181,13 @@ public class MessageService : IMessageService
         if (await _dbContext.GetBlockErrorAsync(currentUserId, otherUserId) is { } blockError)
         {
             return Result.Failure<(Conversation?, Guid)>(blockError.Message, blockError.Code);
+        }
+
+        // Messaging (reading and sending) is a paid feature — ProfileAccessPolicy's Messaging
+        // rule: paid AND connected. The connection half is checked below for sending.
+        if (!await _dbContext.IsPaidAsync(currentUserId))
+        {
+            return Result.Failure<(Conversation?, Guid)>(SubscriptionRequiredMessage, SubscriptionRequiredCode);
         }
 
         var (userAId, userBId) = currentUserId.CompareTo(otherUserId) <= 0
