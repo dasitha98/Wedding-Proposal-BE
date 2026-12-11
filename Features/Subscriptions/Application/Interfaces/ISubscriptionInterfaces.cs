@@ -69,6 +69,10 @@ public interface IMembershipService
     /// (including anyone whose next, already-paid period has just begun). Returns how many
     /// members' Gold status changed.
     Task<int> RefreshAsync(DateTime now, CancellationToken cancellationToken = default);
+
+    /// Re-syncs Gold for these members after their periods were edited directly (the
+    /// super-admin database pages).
+    Task SyncMembersAsync(IEnumerable<Guid> userIds);
 }
 
 /// A member's own plans, membership and payments.

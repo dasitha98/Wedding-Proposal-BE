@@ -25,7 +25,8 @@ public sealed class AdminAuditedAttribute : TypeFilterAttribute
 
 public sealed class AdminAuditFilter : IAsyncActionFilter
 {
-    private static readonly string[] IdRouteKeys = ["id", "conversationId", "profileId"];
+    private const string DatabaseController = "AdminDatabase";
+    private static readonly string[] IdRouteKeys = ["id", "conversationId", "profileId", "key"];
 
     private readonly AppDbContext _dbContext;
     private readonly JsonSerializerOptions _jsonOptions;
@@ -53,7 +54,8 @@ public sealed class AdminAuditFilter : IAsyncActionFilter
             .FirstOrDefault(g => g.HasValue);
 
         // Resolved before the action runs, so a delete still records what was deleted.
-        var targetLabel = entityId is { } before ? await ResolveLabelAsync(controller, before) : null;
+        var table = controller == DatabaseController ? context.RouteData.Values["table"]?.ToString() : null;
+        var targetLabel = entityId is { } before ? await ResolveLabelAsync(controller, table, before) : table;
         var details = SerializeArguments(context.ActionArguments);
 
         var executed = await next();
@@ -71,10 +73,11 @@ public sealed class AdminAuditFilter : IAsyncActionFilter
         if (entityId is null && executed.Result is ObjectResult { Value: { } body })
         {
             var data = body.GetType().GetProperty("Data")?.GetValue(body);
-            if (data?.GetType().GetProperty("Id")?.GetValue(data) is Guid createdId)
+            var createdKey = data?.GetType().GetProperty(table is null ? "Id" : "Key")?.GetValue(data)?.ToString();
+            if (Guid.TryParse(createdKey, out var createdId))
             {
                 entityId = createdId;
-                targetLabel = await ResolveLabelAsync(controller, createdId);
+                targetLabel = await ResolveLabelAsync(controller, table, createdId);
             }
         }
 
@@ -102,6 +105,15 @@ public sealed class AdminAuditFilter : IAsyncActionFilter
             // The change itself already succeeded; a failed audit write must not turn it into an error.
             _logger.LogError(ex, "Failed to write admin audit log for {Controller}.{Action}", controller, descriptor?.ActionName);
         }
+    }
+
+    private async Task<string?> ResolveLabelAsync(string controller, string? table, Guid id)
+    {
+        if (table is null) return await ResolveLabelAsync(controller, id);
+
+        // The database pages edit any table: "Users: a@b.com", or just the table's name.
+        var row = await ResolveLabelAsync($"Admin{table}", id);
+        return row is null ? table : $"{table}: {row}";
     }
 
     private async Task<string?> ResolveLabelAsync(string controller, Guid id) => controller switch

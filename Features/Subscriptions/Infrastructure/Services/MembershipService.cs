@@ -160,6 +160,8 @@ public class MembershipService : IMembershipService
         return await SyncGoldAsync(ended.Select(s => s.UserId).Concat(currentUserIds), now, cancellationToken);
     }
 
+    public Task SyncMembersAsync(IEnumerable<Guid> userIds) => SyncGoldAsync(userIds, DateTime.UtcNow);
+
     private Task<List<Subscription>> ActivePeriodsAsync(Guid userId) =>
         _dbContext.Subscriptions.Where(s => s.UserId == userId && s.Status == SubscriptionStatus.Active).ToListAsync();
 
