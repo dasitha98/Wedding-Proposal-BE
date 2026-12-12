@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Wedding_Proposal_BE.Features.Admin.Domain.Entities;
+using Wedding_Proposal_BE.Features.Advertisements.Domain.Entities;
 using Wedding_Proposal_BE.Features.Auth.Domain.Entities;
 using Wedding_Proposal_BE.Features.Messages.Domain.Entities;
 using Wedding_Proposal_BE.Features.Notification.InAppNotification.Domain.Entities;
@@ -33,6 +34,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
     public DbSet<UserNotification> UserNotifications => Set<UserNotification>();
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
     public DbSet<Payment> Payments => Set<Payment>();
+    public DbSet<Advertisement> Advertisements => Set<Advertisement>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {

@@ -24,6 +24,7 @@ internal static class DbSchema
         [UserRoles] = "You can't change your own roles. A member's new roles apply the next time their session refreshes.",
         [Profiles] = "If a member has subscriptions, those decide IsGold and a value set here is overwritten.",
         ["Payments"] = "Editing Status here does not activate Gold or notify the member. To approve or reject a bank slip, use the Payments page.",
+        ["Advertisements"] = "Use the Advertisements page instead where you can: it uploads images and checks that links are web addresses, which edits here don't.",
         ["Subscriptions"] = "Saving or deleting a subscription updates the member's Gold status straight away.",
         ["RefreshTokens"] = "Deleting a row ends that session. A row added here can't be used to sign in, because its token is random and never shown.",
         ["PasswordResetOtps"] = "Codes are stored hashed. A row added here gets a random code that is never shown.",

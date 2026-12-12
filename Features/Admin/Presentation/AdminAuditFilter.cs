@@ -120,6 +120,7 @@ public sealed class AdminAuditFilter : IAsyncActionFilter
     {
         "AdminUsers" => await _dbContext.Users.Where(u => u.Id == id).Select(u => u.Email).FirstOrDefaultAsync(),
         "AdminProfiles" => await _dbContext.Profiles.Where(p => p.Id == id).Select(p => p.FirstName + " " + p.LastName).FirstOrDefaultAsync(),
+        "AdminAdvertisements" => await _dbContext.Advertisements.Where(a => a.Id == id).Select(a => a.Advertiser + ": " + a.Headline).FirstOrDefaultAsync(),
         "AdminReports" => await _dbContext.Reports.Where(r => r.Id == id).Select(r => "Report on " + r.ReportedName).FirstOrDefaultAsync(),
         _ => null
     };

@@ -260,7 +260,7 @@ public class AdminDatabasePostgresTests(PostgresApiFactory factory) : IClassFixt
                  {
                      "Roles", "UserRoles", "Profiles", "ProfilePhoto", "Sibling", "ProfileFavourites", "ProfileConnectionRequests",
                      "Conversations", "Messages", "UserBlocks", "Payments", "Subscriptions", "Reports", "UserNotifications",
-                     "RefreshTokens", "PasswordResetOtps", "EmailVerificationOtps"
+                     "RefreshTokens", "PasswordResetOtps", "EmailVerificationOtps", "Advertisements"
                  })
         {
             var table = tables.First(t => t!["name"]!.GetValue<string>() == name)!;
